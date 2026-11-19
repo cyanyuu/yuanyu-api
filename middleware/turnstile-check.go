@@ -1,15 +1,79 @@
 package middleware
 
 import (
+	"context"
+	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 )
 
 type turnstileCheckResponse struct {
-	Success bool `json:"success"`
+	Success  bool   `json:"success"`
+	Hostname string `json:"hostname"`
+	Action   string `json:"action"`
+}
+
+// TrialCreditTurnstileCheck is independent of the login/registration switch.
+// The challenge token is transported in a header, never in a logged URL.
+func TrialCreditTurnstileCheck() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		policy := operation_setting.GetTrialCreditPolicy()
+		c.Set("trial_credit_policy", policy)
+		if !policy.Enabled {
+			common.ApiErrorT(c, "Trial credit is not available")
+			c.Abort()
+			return
+		}
+		if !policy.TurnstileEnabled {
+			c.Next()
+			return
+		}
+		common.OptionMapRWMutex.RLock()
+		siteKey, secret := common.TurnstileSiteKey, common.TurnstileSecretKey
+		common.OptionMapRWMutex.RUnlock()
+		token := c.GetHeader("X-Turnstile-Token")
+		if siteKey == "" || secret == "" || token == "" || len(token) > 2048 {
+			common.ApiErrorT(c, "Trial credit verification is unavailable or has expired")
+			c.Abort()
+			return
+		}
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
+		defer cancel()
+		values := url.Values{"secret": {secret}, "response": {token}, "remoteip": {c.ClientIP()}}
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost,
+			"https://challenges.cloudflare.com/turnstile/v0/siteverify", strings.NewReader(values.Encode()))
+		if err != nil {
+			c.AbortWithStatus(http.StatusInternalServerError)
+			return
+		}
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			common.ApiErrorT(c, "Trial credit verification failed, please try again")
+			c.Abort()
+			return
+		}
+		defer response.Body.Close()
+		var result turnstileCheckResponse
+		host := c.Request.Host
+		if name, _, err := net.SplitHostPort(host); err == nil {
+			host = name
+		}
+		if response.StatusCode != http.StatusOK || common.DecodeJson(io.LimitReader(response.Body, 16384), &result) != nil ||
+			!result.Success || result.Action != "trial_credit" || !strings.EqualFold(result.Hostname, host) {
+			common.ApiErrorT(c, "Trial credit verification failed, please try again")
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
 }
 
 func TurnstileCheck() gin.HandlerFunc {

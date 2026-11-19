@@ -23,8 +23,10 @@ import {
   getBillingSectionContent,
   getBillingSectionMeta,
 } from './section-registry.tsx'
+import { defaultTrialCreditSettings } from './trial-credit-defaults'
 
 const defaultBillingSettings: BillingSettings = {
+  TrialCreditSetting: defaultTrialCreditSettings,
   QuotaForNewUser: 0,
   QuotaForInviter: 0,
   QuotaForInvitee: 0,

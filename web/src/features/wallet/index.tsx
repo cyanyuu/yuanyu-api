@@ -35,6 +35,7 @@ import { RedemptionDialog } from './components/dialogs/redemption-dialog'
 import { TransferDialog } from './components/dialogs/transfer-dialog'
 import { RechargeFormCard } from './components/recharge-form-card'
 import { SubscriptionPlansCard } from './components/subscription-plans-card'
+import { TrialCreditCard } from './components/trial-credit-card'
 import { WalletMoneyRain } from './components/wallet-money-rain'
 import { WalletStatsCard } from './components/wallet-stats-card'
 import { DEFAULT_DISCOUNT_RATE, PAYMENT_TYPES } from './constants'
@@ -84,6 +85,7 @@ export function Wallet(props: WalletProps) {
   const [redemptionDialogOpen, setRedemptionDialogOpen] = useState(false)
   const [fundingTab, setFundingTab] = useState('recharge')
   const [subscriptionsAvailable, setSubscriptionsAvailable] = useState(true)
+  const [subscriptionRevision, setSubscriptionRevision] = useState(0)
   const [redemptionCode, setRedemptionCode] = useState('')
   const [creemDialogOpen, setCreemDialogOpen] = useState(false)
   const [selectedCreemProduct, setSelectedCreemProduct] =
@@ -314,6 +316,11 @@ export function Wallet(props: WalletProps) {
             <div className='wallet-background'>
               <WalletMoneyRain />
               <div className='wallet-canvas'>
+                <TrialCreditCard
+                  onClaimed={() =>
+                    setSubscriptionRevision((value) => value + 1)
+                  }
+                />
                 <WalletStatsCard user={user} loading={userLoading} />
                 <Tabs
                   id='wallet-add-funds'
@@ -369,6 +376,7 @@ export function Wallet(props: WalletProps) {
                     className='wallet-funding-panel'
                   >
                     <SubscriptionPlansCard
+                      refreshVersion={subscriptionRevision}
                       topupInfo={topupInfo}
                       userQuota={user?.quota}
                       onPurchaseSuccess={fetchUser}

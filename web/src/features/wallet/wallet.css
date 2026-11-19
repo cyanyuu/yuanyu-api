@@ -149,6 +149,122 @@ For commercial licensing, please contact support@quantumnous.com
   gap: 28px;
 }
 
+.wallet-canvas:has(> .wallet-trial-card) {
+  align-content: start;
+  grid-template-rows: auto auto;
+}
+.wallet-trial-card {
+  border: 1px solid color-mix(in oklch, var(--primary) 24%, var(--border));
+  background: var(--card);
+  border-radius: 14px;
+  box-shadow: none;
+}
+.wallet-trial-main {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px 20px;
+  padding: 14px 18px;
+}
+.wallet-trial-identity {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.wallet-trial-gift,
+.wallet-trial-amount {
+  color: var(--primary);
+}
+.wallet-trial-offer,
+.wallet-trial-progress {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
+}
+.wallet-trial-amount {
+  font-size: 24px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+.wallet-trial-progress {
+  grid-column: 1;
+}
+.wallet-trial-progress [data-slot='progress-track'] {
+  height: 3px;
+}
+.wallet-trial-tools {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.wallet-trial-actions {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+}
+.wallet-trial-claim {
+  min-height: 34px;
+  padding-inline: 14px;
+  font-weight: 500;
+}
+.wallet-trial-rules {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.wallet-trial-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 18px;
+  padding-block: 12px;
+  border-top: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.6;
+}
+@media (min-width: 1100px) {
+  .wallet-canvas:has(> .wallet-trial-card) {
+    grid-template-rows: auto minmax(min-content, 1fr);
+  }
+  .wallet-trial-main {
+    grid-template-columns: minmax(120px, auto) minmax(180px, 1fr) minmax(
+        200px,
+        1.2fr
+      ) auto;
+    column-gap: 24px;
+  }
+  .wallet-trial-progress {
+    grid-column: auto;
+    max-width: 360px;
+  }
+}
+@media (max-width: 639px) {
+  .wallet-trial-main {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px 14px;
+    gap: 12px;
+  }
+  .wallet-trial-offer {
+    grid-row: 2;
+  }
+  .wallet-trial-tools {
+    justify-content: flex-start;
+  }
+  .wallet-trial-notes {
+    margin-inline: 14px;
+  }
+}
+
 .wallet-balance-card {
   position: relative;
   isolation: isolate;

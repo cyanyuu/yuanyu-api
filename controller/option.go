@@ -197,6 +197,19 @@ func UpdateOption(c *gin.Context) {
 		option.Value = fmt.Sprintf("%v", option.Value)
 	}
 	switch option.Key {
+	case operation_setting.TrialCreditOptionKey:
+		policy, err := operation_setting.ParseTrialCreditPolicy(option.Value.(string))
+		if err != nil {
+			common.ApiErrorT(c, err.Error())
+			return
+		}
+		common.OptionMapRWMutex.RLock()
+		keysConfigured := common.TurnstileSiteKey != "" && common.TurnstileSecretKey != ""
+		common.OptionMapRWMutex.RUnlock()
+		if policy.Enabled && policy.TurnstileEnabled && !keysConfigured {
+			common.ApiErrorT(c, "Configure Turnstile keys before enabling trial credit verification")
+			return
+		}
 	case "QuotaForInviter", "QuotaForInvitee":
 		if isPositiveOptionValue(option.Value.(string)) && !operation_setting.IsPaymentComplianceConfirmed() {
 			common.ApiErrorT(c, "Payment, redemption, subscription, and invitation reward features are disabled. The administrator must confirm compliance terms before enabling them.")

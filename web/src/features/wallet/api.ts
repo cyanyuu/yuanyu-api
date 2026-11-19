@@ -45,6 +45,45 @@ import type {
 // Wallet API Functions
 // ============================================================================
 
+export type TrialCreditStatus = {
+  enabled: boolean
+  turnstile_enabled: boolean
+  site_key: string
+  quota: number
+  valid_days: number
+  claimed_days: number
+  total_days: number
+  next_quota: number
+  next_claim_at: number
+  can_claim: boolean
+  server_time: number
+  claim: { quota: number; claimed_at: number } | null
+  subscription: {
+    amount_total: number
+    amount_used: number
+    end_time: number
+    status: string
+  } | null
+}
+
+export async function getTrialCreditStatus(): Promise<
+  ApiResponse<TrialCreditStatus>
+> {
+  const response = await api.get('/api/user/trial-credit')
+  return response.data
+}
+
+export async function claimTrialCredit(token: string): Promise<ApiResponse> {
+  const response = await api.post(
+    '/api/user/trial-credit/claim',
+    {},
+    {
+      headers: { 'X-Turnstile-Token': token },
+    }
+  )
+  return response.data
+}
+
 /**
  * Check if API response is successful
  */

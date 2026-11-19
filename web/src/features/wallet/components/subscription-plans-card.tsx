@@ -65,6 +65,7 @@ import { cn } from '@/lib/utils'
 import type { PaymentMethod, TopupInfo } from '../types'
 
 interface SubscriptionPlansCardProps {
+  refreshVersion?: number
   topupInfo: TopupInfo | null
   onAvailabilityChange?: (available: boolean) => void
   userQuota?: number
@@ -100,6 +101,7 @@ export function SubscriptionPlansCard({
   onAvailabilityChange,
   userQuota,
   onPurchaseSuccess,
+  refreshVersion = 0,
 }: SubscriptionPlansCardProps) {
   const { t } = useTranslation()
 
@@ -164,6 +166,10 @@ export function SubscriptionPlansCard({
     }
     init()
   }, [fetchPlans, fetchSelfSubscription])
+
+  useEffect(() => {
+    if (refreshVersion > 0) void fetchSelfSubscription()
+  }, [refreshVersion, fetchSelfSubscription])
 
   const handleRefresh = async () => {
     setRefreshing(true)
@@ -621,7 +627,10 @@ export function SubscriptionPlansCard({
               const usedAmount = Number(subscription?.amount_used || 0)
               const remainAmount =
                 totalAmount > 0 ? Math.max(0, totalAmount - usedAmount) : 0
-              const planTitle = planTitleMap.get(subscription?.plan_id) || ''
+              const planTitle =
+                subscription?.source === 'trial_credit'
+                  ? t('Trial credit')
+                  : planTitleMap.get(subscription?.plan_id) || ''
               const remainDays = getRemainingDays(sub)
               const usagePercent = getUsagePercent(sub)
               const now = Date.now() / 1000

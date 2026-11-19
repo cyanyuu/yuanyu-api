@@ -2,6 +2,13 @@
 
 DO NOT send optional commentary
 
+## Default development startup
+
+- When the user asks to start or restart this project for testing, run the application locally on port 3000 and connect it to the existing remote test MySQL and Redis services at `206.187.222.204` (MySQL database `yuanyuapi`, port 3306; Redis port 6379).
+- Use the credentials in the ignored local `.env`; never copy credentials into tracked files or user-facing output. Keep existing session and encryption secrets when configured.
+- Build the current frontend before building the Go executable so the embedded pages include the latest changes. Launch background processes with hidden windows and verify `/api/status` and the homepage before handing over `http://localhost:3000`.
+- This default means a local application with remote test data, not a local SQLite application or a deployment of the application onto the remote server. Change it only when the user explicitly requests another setup. Automated database tests must use separate test databases.
+
 ## Overview
 
 This is an AI API gateway/proxy built with Go. It aggregates 40+ upstream AI providers (OpenAI, Claude, Gemini, Azure, AWS Bedrock, etc.) behind a unified API, with user management, billing, rate limiting, and an admin dashboard.

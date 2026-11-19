@@ -144,6 +144,8 @@ func SetApiRouter(router *gin.Engine) {
 				// Check-in routes
 				selfRoute.GET("/checkin", controller.GetCheckinStatus)
 				selfRoute.POST("/checkin", middleware.TurnstileCheck(), controller.DoCheckin)
+				selfRoute.GET("/trial-credit", middleware.DisableCache(), controller.GetTrialCreditStatus)
+				selfRoute.POST("/trial-credit/claim", middleware.SessionCookieOriginGuard(), middleware.CriticalRateLimit(), middleware.UserCriticalRateLimit("trial-credit"), middleware.DisableCache(), middleware.TrialCreditTurnstileCheck(), controller.ClaimTrialCredit)
 
 				// Custom OAuth bindings
 				selfRoute.GET("/oauth/bindings", controller.GetUserOAuthBindings)
