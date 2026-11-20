@@ -14,6 +14,12 @@ type headerNavAccess struct {
 	RequireAuth bool
 }
 
+// HeaderNavModuleIsPublic reports whether anonymous visitors can view a module.
+func HeaderNavModuleIsPublic(module string) bool {
+	access := getHeaderNavAccess(module)
+	return access.Enabled && !access.RequireAuth
+}
+
 func getHeaderNavAccess(module string) headerNavAccess {
 	fallback := headerNavAccess{
 		Enabled:     true,

@@ -19,6 +19,21 @@ For commercial licensing, please contact support@quantumnous.com
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
+  'No images were returned',
+  'Additional parameters must be a JSON object',
+  'Image count must be between 1 and 128',
+  'Video duration must be between 1 and 3600 seconds',
+  'Invalid video task response',
+  'A dashboard login session is required',
+  'Failed to load user configuration',
+  'Invalid playground request',
+  'Group access denied',
+  'AI API Gateway',
+  'Access OpenAI, Claude and Gemini through a unified AI API gateway.',
+  'Compare AI model pricing and find the right model for your application.',
+  'Learn about our AI API platform and services.',
+  'Read how our platform collects, uses and protects your personal information.',
+  'Read the terms and conditions for using our AI API services.',
   'Task usage metadata is unavailable. Pricing details cannot be displayed.',
   'This expression cannot be expanded into a price table. View the original expression below.',
   'This operation is only supported for vLLM or SGLang channels',

@@ -31,6 +31,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
+import { MediaPreview } from '@/components/media-preview'
 import {
   Alert,
   AlertAction,
@@ -139,47 +140,6 @@ function LegacyAudioPreview(props: { taskId: string }) {
   )
 }
 
-function ArtifactMedia(props: {
-  artifact: TaskArtifact
-  mediaUrl: string
-  onError: () => void
-}) {
-  if (props.artifact.type === 'image') {
-    return (
-      <img
-        src={props.mediaUrl}
-        alt={props.artifact.key}
-        loading='lazy'
-        className='max-h-[60vh] w-full rounded-md object-contain'
-        onError={props.onError}
-      />
-    )
-  }
-  if (props.artifact.type === 'video') {
-    return (
-      <video
-        src={props.mediaUrl}
-        controls
-        preload='metadata'
-        className='max-h-[60vh] w-full rounded-md bg-black'
-        onError={props.onError}
-      />
-    )
-  }
-  if (props.artifact.type === 'audio') {
-    return (
-      <audio
-        src={props.mediaUrl}
-        controls
-        preload='none'
-        className='w-full'
-        onError={props.onError}
-      />
-    )
-  }
-  return null
-}
-
 function MediaFailure(props: { onRetry: () => void }) {
   const { t } = useTranslation()
   return (
@@ -235,10 +195,11 @@ function TaskArtifactCard(props: { artifact: TaskArtifact }) {
     )
   } else if (props.artifact.type !== 'file') {
     cardContent = (
-      <ArtifactMedia
+      <MediaPreview
         key={mediaRevision}
-        artifact={props.artifact}
-        mediaUrl={props.artifact.content_url}
+        type={props.artifact.type}
+        label={props.artifact.key}
+        src={props.artifact.content_url}
         onError={() => setMediaFailed(true)}
       />
     )

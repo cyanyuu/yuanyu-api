@@ -641,10 +641,16 @@ func GetUserModels(c *gin.Context) {
 			groupsToQuery = []string{group}
 		}
 	}
+	models := service.GetGroupsEnabledModels(groupsToQuery)
+	endpoints := make(map[string][]constant.EndpointType, len(models))
+	for _, name := range models {
+		endpoints[name] = model.GetModelSupportEndpointTypes(name)
+	}
 	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "",
-		"data":    service.GetGroupsEnabledModels(groupsToQuery),
+		"success":                  true,
+		"message":                  "",
+		"data":                     models,
+		"supported_endpoint_types": endpoints,
 	})
 }
 

@@ -68,6 +68,15 @@ func SetRelayRouter(router *gin.Engine) {
 	{
 		playgroundRouter.POST("/chat/completions", controller.Playground)
 	}
+	mediaPlayground := router.Group("/pg")
+	mediaPlayground.Use(middleware.RouteTag("relay"), middleware.SystemPerformanceCheck(), middleware.UserAuth(), controller.PreparePlaygroundMedia)
+	mediaPlayground.POST("/images/generations", middleware.ModelRequestRateLimit(), middleware.PinTaskPluginEndpoint(), middleware.PrepareTaskPluginEndpoint(), middleware.Distribute(), func(c *gin.Context) {
+		controller.RelayTaskPluginEndpoint(c, func(c *gin.Context) { controller.Relay(c, types.RelayFormatOpenAIImage) })
+	})
+	mediaPlayground.POST("/videos", middleware.PinTaskPluginEndpoint(), middleware.ModelRequestRateLimit(), middleware.PrepareTaskPluginEndpoint(), middleware.Distribute(), func(c *gin.Context) {
+		controller.RelayTaskPluginEndpoint(c, controller.RelayTask)
+	})
+	mediaPlayground.GET("/videos/:task_id", controller.RelayTaskFetch)
 	relayV1Router := router.Group("/v1")
 	relayV1Router.Use(middleware.RouteTag("relay"))
 	relayV1Router.Use(middleware.SystemPerformanceCheck())

@@ -88,6 +88,10 @@ export default defineConfig(({ envMode }) => {
       buildCache: false,
     },
     tools: {
+      htmlPlugin: (options) => {
+        // Preserve the SEO and analytics placeholders consumed by the Go server.
+        options.minify = (html) => html
+      },
       rspack: {
         plugins: [
           tanstackRouter({

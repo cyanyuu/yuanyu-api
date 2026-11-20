@@ -30,8 +30,9 @@ type listModelsResponse struct {
 }
 
 type userModelsResponse struct {
-	Success bool     `json:"success"`
-	Data    []string `json:"data"`
+	Success                bool                               `json:"success"`
+	Data                   []string                           `json:"data"`
+	SupportedEndpointTypes map[string][]constant.EndpointType `json:"supported_endpoint_types"`
 }
 
 func setupModelListControllerTestDB(t *testing.T) *gorm.DB {
@@ -204,6 +205,10 @@ func TestGetUserModelsFiltersByRequestedGroup(t *testing.T) {
 
 	defaultModels := decodeUserModelsResponse(t, defaultRecorder)
 	require.ElementsMatch(t, []string{"zz-default-only-model"}, defaultModels)
+	var metadata userModelsResponse
+	require.NoError(t, common.Unmarshal(defaultRecorder.Body.Bytes(), &metadata))
+	assert.Contains(t, metadata.SupportedEndpointTypes, "zz-default-only-model")
+	assert.NotContains(t, metadata.SupportedEndpointTypes, "zz-disabled-model")
 
 	vipRecorder := httptest.NewRecorder()
 	vipContext, _ := gin.CreateTestContext(vipRecorder)

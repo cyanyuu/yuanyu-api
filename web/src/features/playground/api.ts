@@ -58,6 +58,7 @@ export async function getUserModels(group: string): Promise<ModelOption[]> {
   return data.data.map((model: string) => ({
     label: model,
     value: model,
+    endpoints: data.supported_endpoint_types?.[model] ?? [],
   }))
 }
 
