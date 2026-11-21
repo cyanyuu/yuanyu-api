@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -85,7 +86,7 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		constant.ChannelTypeVidu,
 		constant.ChannelTypeTaskPlugin,
 	}
-	if lo.Contains(unsupportedTestChannelTypes, channel.Type) {
+	if lo.Contains(unsupportedTestChannelTypes, channel.Type) && strings.TrimSpace(endpointType) != string(constant.EndpointTypeOpenAIVideo) {
 		channelTypeName := constant.GetChannelTypeName(channel.Type)
 		return testResult{
 			localErr: fmt.Errorf("%s channel test is not supported", channelTypeName),
@@ -166,6 +167,10 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	c.Request.Header.Set("Content-Type", "application/json")
 	c.Set("channel", channel.Type)
 	c.Set("base_url", channel.GetBaseURL())
+	if endpointType == string(constant.EndpointTypeOpenAIVideo) {
+		c.Set("group", cache.Group)
+		return testVideoChannel(c, channel, testModel, isStream)
+	}
 	group, _ := model.GetUserGroup(testUserID, false)
 	c.Set("group", group)
 
@@ -522,6 +527,45 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		localErr:    nil,
 		newAPIError: nil,
 	}
+}
+
+// Video connectivity tests only read the upstream model catalog. They never
+// submit generation jobs, reserve quota, or create task rows.
+func testVideoChannel(c *gin.Context, channel *model.Channel, modelName string, isStream bool) testResult {
+	failure := func(err error) testResult {
+		return testResult{context: c, localErr: err, newAPIError: types.NewErrorWithStatusCode(err, types.ErrorCodeBadResponse, http.StatusBadRequest)}
+	}
+	if isStream {
+		return failure(errors.New("video channel tests do not support streaming"))
+	}
+	key, _, apiErr := channel.GetNextEnabledKey()
+	if apiErr != nil {
+		return testResult{context: c, localErr: apiErr, newAPIError: apiErr}
+	}
+	headers, err := buildFetchModelsHeaders(channel, key)
+	if err != nil {
+		return failure(sanitizeFetchModelsError(err, key))
+	}
+	endpoint := strings.TrimRight(channel.GetBaseURL(), "/") + "/v1/models"
+	body, err := getFetchModelsResponseBody(http.MethodGet, endpoint, channel, headers)
+	if err != nil {
+		return failure(sanitizeAdvancedCustomRequestError(err, key, endpoint))
+	}
+	var catalog OpenAIModelsResponse
+	if err := common.Unmarshal(body, &catalog); err != nil {
+		return failure(errors.New("Upstream model list could not be verified"))
+	}
+	var mapping map[string]string
+	if err := common.UnmarshalJsonStr(channel.GetModelMapping(), &mapping); channel.GetModelMapping() != "" && err != nil {
+		return failure(errors.New("invalid model mapping"))
+	}
+	if target, exists := mapping[modelName]; exists && target != "" {
+		modelName = target
+	}
+	if !slices.ContainsFunc(catalog.Data, func(item OpenAIModel) bool { return item.ID == modelName }) {
+		return failure(errors.New("Selected model is not present in the upstream model list"))
+	}
+	return testResult{context: c}
 }
 
 func attachTestBillingRequestInput(info *relaycommon.RelayInfo, request dto.Request) error {
@@ -901,11 +945,12 @@ func TestChannel(c *gin.Context) {
 		})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
+	response := gin.H{
 		"success": true,
 		"message": "",
 		"time":    consumedTime,
-	})
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 // channelTestSummary records the outcome of one channel test cycle so the

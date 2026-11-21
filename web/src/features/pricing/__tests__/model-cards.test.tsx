@@ -18,6 +18,12 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
+  createRootRoute,
+  createRouter,
+  createMemoryHistory,
+  RouterProvider,
+} from '@tanstack/react-router'
+import {
   act,
   fireEvent,
   render,
@@ -88,6 +94,58 @@ afterEach(() => {
 })
 
 describe('model cards', () => {
+  it('opens the pelican test for the clicked chat model and scopes its public results', async () => {
+    const get = vi.spyOn(api, 'get').mockResolvedValue({
+      data: { success: true, data: { items: [], next_before: 0 } },
+    })
+    const user = userEvent.setup()
+    const root = createRootRoute({
+      component: () => (
+        <>
+          <ModelCard
+            model={pricingModel({
+              model_name: 'chat-one',
+              supported_endpoint_types: ['openai'],
+            })}
+            onClick={vi.fn()}
+          />
+          <ModelCard
+            model={pricingModel({
+              id: 2,
+              model_name: 'image-only',
+              supported_endpoint_types: ['image-generation'],
+            })}
+            onClick={vi.fn()}
+          />
+        </>
+      ),
+    })
+    const router = createRouter({
+      routeTree: root,
+      history: createMemoryHistory({ initialEntries: ['/'] }),
+    })
+    await router.load()
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    )
+    expect(
+      screen.getAllByRole('button', { name: 'Pelican test' })
+    ).toHaveLength(1)
+    expect(get).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Pelican test' }))
+    expect(
+      screen.getByRole('dialog', { name: 'Pelican test · chat-one' })
+    ).toBeVisible()
+    await waitFor(() =>
+      expect(get).toHaveBeenCalledWith(
+        '/api/public-tests',
+        expect.objectContaining({ params: { before: 0, model: 'chat-one' } })
+      )
+    )
+    view.unmount()
+  })
   it('shows separate generic and image cache prices including a free image cache', () => {
     render(
       <CachedPriceCell

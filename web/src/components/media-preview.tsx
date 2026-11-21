@@ -28,7 +28,7 @@ export function MediaPreview(props: MediaPreviewProps) {
         src={props.src}
         controls
         preload='metadata'
-        className='max-h-[60vh] w-full rounded-md bg-black'
+        className={props.className || 'max-h-[60vh] w-full rounded-md bg-black'}
         onError={props.onError}
       />
     )

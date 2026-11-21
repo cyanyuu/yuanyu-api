@@ -23,6 +23,48 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestVideoChannelTestOnlyReadsUpstreamModels(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		status     int
+		wantError  string
+	}{
+		{name: "available", body: `{"data":[{"id":"provider-video"}]}`, status: 200},
+		{name: "missing", body: `{"data":[{"id":"other-model"}]}`, status: 200, wantError: "not present"},
+		{name: "unsupported", body: `{"error":"not supported"}`, status: 404, wantError: "404"},
+		{name: "unauthorized", body: `{"error":"invalid key"}`, status: 401, wantError: "401"},
+		{name: "invalid response", body: `not json`, status: 200, wantError: "could not be verified"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				assert.Equal(t, http.MethodGet, r.Method)
+				assert.Equal(t, "/v1/models", r.URL.Path)
+				assert.Equal(t, "Bearer placeholder", r.Header.Get("Authorization"))
+				assert.Zero(t, r.ContentLength)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			channel := model.Channel{Type: constant.ChannelTypeTaskPlugin, Key: "placeholder", BaseURL: &server.URL, ModelMapping: common.GetPointer(`{"video-alias":"provider-video"}`)}
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodGet, "/api/channel/test/12", nil)
+			result := testVideoChannel(c, &channel, "video-alias", false)
+			if tc.wantError != "" {
+				require.ErrorContains(t, result.localErr, tc.wantError)
+			} else {
+				require.NoError(t, result.localErr)
+			}
+			assert.EqualValues(t, 1, requests.Load())
+			result = testVideoChannel(c, &channel, "video-alias", true)
+			require.ErrorContains(t, result.localErr, "do not support streaming")
+			assert.EqualValues(t, 1, requests.Load(), "streaming rejection must not send a request")
+		})
+	}
+}
+
 func TestGetChannelDefaultBaseURLsUsesBuiltInDefaults(t *testing.T) {
 	originalBaseURLs := constant.ChannelBaseURLs
 	constant.ChannelBaseURLs = append([]string(nil), originalBaseURLs...)

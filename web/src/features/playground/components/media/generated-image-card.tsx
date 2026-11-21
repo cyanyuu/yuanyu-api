@@ -40,6 +40,7 @@ export function GeneratedImageCard(props: GeneratedImageCardProps) {
         'image/webp': 'webp',
         'image/gif': 'gif',
         'image/avif': 'avif',
+        'image/svg+xml': 'svg',
       }
       const extension = extensions[blob.type.split(';')[0]] || 'png'
       const objectUrl = URL.createObjectURL(blob)

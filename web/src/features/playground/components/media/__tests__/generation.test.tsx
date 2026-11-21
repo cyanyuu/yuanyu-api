@@ -137,6 +137,10 @@ it('polls a queued video and plays its protected artifact when complete', async 
   )
   expect(screen.queryByLabelText('Image count')).toBeNull()
   expect(screen.getByLabelText('Video duration (seconds)')).toBeEnabled()
+  expect(screen.getByLabelText('Prompt')).toHaveClass(
+    'field-sizing-fixed',
+    'h-64'
+  )
   fireEvent.change(screen.getByLabelText('Prompt'), {
     target: { value: 'Moving forest' },
   })
@@ -148,6 +152,15 @@ it('polls a queued video and plays its protected artifact when complete', async 
     )
   )
   expect(get).toHaveBeenCalledWith('/pg/videos/video-one', expect.anything())
+  expect(screen.getByLabelText('Generated video')).toHaveClass(
+    'w-auto',
+    'max-w-full',
+    'object-contain'
+  )
+  expect(screen.getByRole('status')).toHaveTextContent('Completed')
+  expect(screen.getByRole('region', { name: 'Generation result' })).toHaveClass(
+    'min-w-0'
+  )
   expect(screen.getByRole('button', { name: 'Generate' })).toBeEnabled()
   view.unmount()
   client.clear()

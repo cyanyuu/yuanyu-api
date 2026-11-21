@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ImageIcon, VideoIcon } from 'lucide-react'
+import { ArrowUpRight, ImageIcon, VideoIcon } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -8,6 +8,7 @@ import { EmptyState } from '@/components/empty-state'
 import { LoadingState } from '@/components/loading-state'
 import { MediaPreview } from '@/components/media-preview'
 import { ModelGroupSelector } from '@/components/model-group-selector'
+import { StatusBadge, type StatusVariant } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -145,16 +146,30 @@ export function PlaygroundMedia(props: PlaygroundMediaProps) {
     cancelled: t('Cancelled'),
     canceled: t('Cancelled'),
   }
+  const statusVariants: Record<string, StatusVariant> = {
+    queued: 'neutral',
+    in_progress: 'info',
+    completed: 'success',
+    failed: 'danger',
+    cancelled: 'neutral',
+    canceled: 'neutral',
+  }
   return (
-    <div className='grid min-h-0 flex-1 content-start items-start gap-6 overflow-y-auto p-4 lg:grid-cols-[320px_minmax(0,1fr)] lg:p-6'>
+    <div className='bg-muted/25 grid min-h-0 flex-1 content-start items-start gap-5 overflow-y-auto p-4 font-sans lg:grid-cols-[minmax(320px,380px)_minmax(0,1fr)] lg:p-6'>
       <form
-        className='flex min-w-0 flex-col gap-4'
+        className='bg-background flex min-w-0 flex-col gap-5 rounded-xl p-5'
         onSubmit={(event) => {
           event.preventDefault()
           void generate()
         }}
       >
+        <h2 className='text-base font-semibold tracking-tight'>
+          {props.mode === 'image'
+            ? t('Image generation')
+            : t('Video generation')}
+        </h2>
         <ModelGroupSelector
+          className='h-10 w-full max-w-none [&>span:first-of-type]:flex-1 [&>span:first-of-type]:text-left'
           selectedModel={props.model}
           models={props.models}
           onModelChange={props.onModelChange}
@@ -166,7 +181,7 @@ export function PlaygroundMedia(props: PlaygroundMediaProps) {
         <div className='grid gap-2'>
           <Label htmlFor={`${inputId}-prompt`}>{t('Prompt')}</Label>
           <Textarea
-            className='min-h-32'
+            className='bg-background field-sizing-fixed h-64 max-h-96 min-h-40 resize-y px-3 py-3 leading-relaxed'
             id={`${inputId}-prompt`}
             value={prompt}
             onChange={(event) => setPrompt(event.target.value)}
@@ -175,50 +190,55 @@ export function PlaygroundMedia(props: PlaygroundMediaProps) {
             required
           />
         </div>
-        <div className='grid gap-2'>
-          <Label htmlFor={`${inputId}-size`}>{t('Size')}</Label>
-          <Input
-            id={`${inputId}-size`}
-            value={size}
-            onChange={(event) => setSize(event.target.value)}
-            disabled={waiting}
-            placeholder={t('Use model default')}
-          />
-        </div>
-        {props.mode === 'image' ? (
+        <div className='grid grid-cols-2 items-start gap-4'>
           <div className='grid gap-2'>
-            <Label htmlFor={`${inputId}-count`}>{t('Image count')}</Label>
+            <Label htmlFor={`${inputId}-size`}>{t('Size')}</Label>
             <Input
-              id={`${inputId}-count`}
-              type='number'
-              min={1}
-              max={128}
-              step={1}
-              value={count}
-              onChange={(event) => setCount(event.target.valueAsNumber)}
-              disabled={waiting}
-            />
-          </div>
-        ) : (
-          <div className='grid gap-2'>
-            <Label htmlFor={`${inputId}-seconds`}>
-              {t('Video duration (seconds)')}
-            </Label>
-            <Input
-              id={`${inputId}-seconds`}
-              type='number'
-              min={1}
-              max={3600}
-              step={1}
-              value={seconds}
-              onChange={(event) => setSeconds(event.target.value)}
+              className='h-10'
+              id={`${inputId}-size`}
+              value={size}
+              onChange={(event) => setSize(event.target.value)}
               disabled={waiting}
               placeholder={t('Use model default')}
             />
           </div>
-        )}
-        <details>
-          <summary className='cursor-pointer text-sm'>
+          {props.mode === 'image' ? (
+            <div className='grid gap-2'>
+              <Label htmlFor={`${inputId}-count`}>{t('Image count')}</Label>
+              <Input
+                className='h-10'
+                id={`${inputId}-count`}
+                type='number'
+                min={1}
+                max={128}
+                step={1}
+                value={count}
+                onChange={(event) => setCount(event.target.valueAsNumber)}
+                disabled={waiting}
+              />
+            </div>
+          ) : (
+            <div className='grid gap-2'>
+              <Label htmlFor={`${inputId}-seconds`}>
+                {t('Video duration (seconds)')}
+              </Label>
+              <Input
+                className='h-10'
+                id={`${inputId}-seconds`}
+                type='number'
+                min={1}
+                max={3600}
+                step={1}
+                value={seconds}
+                onChange={(event) => setSeconds(event.target.value)}
+                disabled={waiting}
+                placeholder={t('Use model default')}
+              />
+            </div>
+          )}
+        </div>
+        <details className='group bg-muted/50 rounded-lg px-3 py-3'>
+          <summary className='text-muted-foreground hover:text-foreground cursor-pointer text-sm transition-colors'>
             {t('Additional parameters (JSON)')}
           </summary>
           <Label htmlFor={`${inputId}-advanced`} className='sr-only'>
@@ -234,6 +254,7 @@ export function PlaygroundMedia(props: PlaygroundMediaProps) {
           />
         </details>
         <Button
+          className='h-11 w-full gap-2'
           type='submit'
           disabled={
             waiting ||
@@ -244,6 +265,7 @@ export function PlaygroundMedia(props: PlaygroundMediaProps) {
           }
         >
           {t('Generate')}
+          <ArrowUpRight className='size-4' aria-hidden='true' />
         </Button>
         {error && (
           <p role='alert' className='text-destructive text-sm'>
@@ -251,7 +273,13 @@ export function PlaygroundMedia(props: PlaygroundMediaProps) {
           </p>
         )}
       </form>
-      <section aria-label={t('Generation result')} className='min-w-0'>
+      <section
+        aria-label={t('Generation result')}
+        className='bg-background min-w-0 rounded-xl p-4 sm:p-5'
+      >
+        <h2 className='mb-5 text-base font-semibold tracking-tight'>
+          {t('Generation result')}
+        </h2>
         {busy && <LoadingState message={t('Generating...')} />}
         {!busy && !images.length && !currentTask && (
           <EmptyState
@@ -291,18 +319,31 @@ export function PlaygroundMedia(props: PlaygroundMediaProps) {
           </div>
         )}
         {currentTask && (
-          <div className='grid gap-4'>
-            <div className='flex min-w-0 items-center gap-2'>
-              <span className='truncate font-mono text-xs'>
-                {currentTask.id}
-              </span>
-              <CopyButton value={currentTask.id} />
+          <div className='grid min-w-0 gap-4'>
+            <div className='bg-muted/50 flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg px-3 py-2'>
+              <div className='flex min-w-0 flex-1 items-center gap-1'>
+                <span
+                  className='text-muted-foreground truncate text-xs'
+                  title={currentTask.id}
+                >
+                  {currentTask.id}
+                </span>
+                <CopyButton value={currentTask.id} />
+              </div>
+              <div
+                role='status'
+                className='text-muted-foreground flex shrink-0 items-center gap-2 text-xs tabular-nums'
+              >
+                <StatusBadge
+                  label={statusLabels[currentTask.status] || t('Unknown')}
+                  variant={statusVariants[currentTask.status] || 'neutral'}
+                  type='text'
+                  copyable={false}
+                />
+                {typeof currentTask.progress === 'number' &&
+                  `${formatNumber(currentTask.progress)}%`}
+              </div>
             </div>
-            <p role='status' className='text-sm'>
-              {statusLabels[currentTask.status] || t('Unknown')}
-              {typeof currentTask.progress === 'number' &&
-                ` · ${formatNumber(currentTask.progress)}%`}
-            </p>
             {currentTask.status === 'failed' && (
               <p role='alert' className='text-destructive text-sm'>
                 {currentTask.error?.message || t('Video generation failed')}
@@ -331,12 +372,15 @@ export function PlaygroundMedia(props: PlaygroundMediaProps) {
               </div>
             )}
             {!previewFailed && videoUrl && (
-              <MediaPreview
-                type='video'
-                src={videoUrl}
-                label={t('Generated video')}
-                onError={() => setPreviewFailed(true)}
-              />
+              <div className='bg-muted/40 flex min-h-64 min-w-0 items-center justify-center overflow-hidden rounded-lg p-3 sm:p-5'>
+                <MediaPreview
+                  className='mx-auto max-h-[min(56vh,560px)] w-auto max-w-full rounded-md bg-black object-contain'
+                  type='video'
+                  src={videoUrl}
+                  label={t('Generated video')}
+                  onError={() => setPreviewFailed(true)}
+                />
+              </div>
             )}
           </div>
         )}

@@ -36,6 +36,10 @@ func SetApiRouter(router *gin.Engine) {
 		//apiRouter.GET("/midjourney", controller.GetMidjourney)
 		apiRouter.GET("/home_page_content", controller.GetHomePageContent)
 		apiRouter.GET("/pricing", middleware.HeaderNavModuleAuth("pricing"), controller.GetPricing)
+		apiRouter.GET("/public-tests", middleware.TryUserAuth(), controller.ListPublicPelicanTests)
+		apiRouter.GET("/public-tests/:id/svg", controller.PublicPelicanTestContent)
+		apiRouter.GET("/public-tests/:id/status", middleware.UserAuth(), controller.GetOwnPublicPelicanTest)
+		apiRouter.DELETE("/public-tests/:id", middleware.UserAuth(), controller.PublicTestSessionGuard, controller.WithdrawPublicPelicanTest)
 		perfMetricsRoute := apiRouter.Group("/perf-metrics")
 		perfMetricsRoute.Use(middleware.HeaderNavModulePublicOrUserAuth("pricing"))
 		{

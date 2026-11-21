@@ -340,6 +340,7 @@ func migrateDB() error {
 	}
 
 	err := DB.AutoMigrate(
+		&PublicPelicanTest{},
 		&Channel{},
 		&Token{},
 		&User{},

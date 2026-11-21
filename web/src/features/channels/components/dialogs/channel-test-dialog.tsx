@@ -191,6 +191,7 @@ const endpointTypeOptions: Array<{ value: string; label: string }> = [
     label: 'Image Generation (/v1/images/generations)',
   },
   { value: 'embeddings', label: 'Embeddings (/v1/embeddings)' },
+  { value: 'openai-video', label: 'Video Generation (/v1/videos)' },
 ]
 
 const STREAM_INCOMPATIBLE_ENDPOINTS = new Set([
@@ -198,6 +199,7 @@ const STREAM_INCOMPATIBLE_ENDPOINTS = new Set([
   'image-generation',
   'jina-rerank',
   'openai-response-compact',
+  'openai-video',
 ])
 
 const MODEL_PRICE_ERROR_CODE = 'model_price_error'
@@ -1014,6 +1016,14 @@ function ChannelTestDialogContent({
               </p>
             </div>
           </div>
+
+          {endpointType === 'openai-video' && (
+            <p className='text-muted-foreground text-sm' role='note'>
+              {t(
+                'Checks connectivity, authentication and model availability via GET /v1/models. No video is generated.'
+              )}
+            </p>
+          )}
 
           <div className='space-y-3 max-sm:has-[div[role="toolbar"]]:pb-16'>
             <div className='flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between'>

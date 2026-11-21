@@ -43,6 +43,7 @@ import { taskPriceLabel, taskUsageUnitLabel } from '../lib/task-price-display'
 import type { PricingModel, PriceType, TokenUnit } from '../types'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
 import { ModelPerfBadge, type ModelPerfBadgeData } from './model-perf-badge'
+import { PublicTests } from './public-tests'
 
 export interface ModelCardProps {
   model: PricingModel
@@ -381,7 +382,8 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           </dl>
         )}
       </CardContent>
-      <CardFooter className='mt-auto border-0 bg-transparent pt-0'>
+      <CardFooter className='mt-auto flex-col items-stretch gap-2 border-0 bg-transparent pt-0'>
+        {endpoints.includes('openai') && <PublicTests model={props.model} />}
         <ModelPerfBadge
           perf={props.perf}
           className='border-border/60 border-t pt-2'
