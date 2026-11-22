@@ -1,8 +1,10 @@
 package controller
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/xml"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,13 +15,18 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
 
-const pelicanPrompt = "Generate a self-contained animated SVG of a pelican riding a bicycle. Animate the rotating wheels and pedaling legs in a seamless loop using CSS keyframes or SVG SMIL. Do not use JavaScript or external resources. Return only the SVG code, without Markdown fences or explanation."
+const pelicanPrompt = "Generate an animated looping SVG of a pelican riding a bicycle. The wheels spin, pedals rotate, the pelican’s legs move in sync with the pedals, physically coherent, smooth infinite loop. Use only native SVG animateTransform, NO JavaScript. Return only the full standalone SVG code, no explanations, no extra text."
 const publicTestResponseLimit = 2 << 20
+
+// SSE framing and reasoning deltas are larger than the final SVG document.
+const publicTestCaptureLimit = 16 << 20
 
 type publicTestCapture struct {
 	gin.ResponseWriter
@@ -28,7 +35,7 @@ type publicTestCapture struct {
 }
 
 func (w *publicTestCapture) Write(data []byte) (int, error) {
-	if len(data) > publicTestResponseLimit-w.size {
+	if len(data) > publicTestCaptureLimit-w.size {
 		w.overflow = true
 		return 0, io.ErrShortBuffer
 	}
@@ -90,8 +97,23 @@ func PreparePublicPelicanTest(c *gin.Context) {
 		return
 	}
 	entry := model.PublicPelicanTest{PublicID: id.String(), UserID: c.GetInt("id"), ModelName: request.Model, Status: "processing", CreatedAt: time.Now().Unix()}
-	insert := model.DB.Create(&entry)
-	if insert.Error != nil {
+	if c.GetBool("public_test_background") {
+		if model.DB.Where("public_id = ? AND user_id = ?", id.String(), c.GetInt("id")).First(&entry).Error != nil {
+			c.AbortWithStatus(http.StatusNotFound)
+			return
+		}
+		claim := model.DB.Model(&model.PublicPelicanTest{}).Where("id = ? AND status = ?", entry.ID, "queued").Update("status", "processing")
+		if claim.Error != nil {
+			c.AbortWithStatus(http.StatusInternalServerError)
+			return
+		}
+		if claim.RowsAffected == 0 {
+			common.ApiSuccess(c, entry)
+			c.Abort()
+			return
+		}
+		entry.Status = "processing"
+	} else if insert := model.DB.Create(&entry); insert.Error != nil {
 		var existing model.PublicPelicanTest
 		if model.DB.Select("public_id", "model_name", "status", "created_at", "duration_ms").Where("public_id = ? AND user_id = ?", id.String(), c.GetInt("id")).First(&existing).Error != nil {
 			// A conflicting ID owned by another user is never disclosed. Other
@@ -106,7 +128,12 @@ func PreparePublicPelicanTest(c *gin.Context) {
 	started := time.Now()
 	// Client identity, prompt and output limits never enter this request.
 	// The ordinary relay validates the fixed, bounded max_tokens value.
-	body, err := common.Marshal(map[string]any{"model": request.Model, "group": request.Group, "stream": false, "max_tokens": 8192, "messages": []map[string]string{{"role": "user", "content": pelicanPrompt}}})
+	body, err := common.Marshal(map[string]any{
+		"model": request.Model, "group": request.Group, "stream": true,
+		"stream_options":   map[string]bool{"include_usage": true},
+		"reasoning_effort": "max", "max_tokens": 32768,
+		"messages": []map[string]string{{"role": "user", "content": pelicanPrompt}},
+	})
 	if err != nil {
 		c.AbortWithStatus(http.StatusInternalServerError)
 		return
@@ -125,24 +152,14 @@ func PreparePublicPelicanTest(c *gin.Context) {
 	defer func() { c.Writer = originalWriter }()
 	c.Next()
 	c.Writer = originalWriter
-	entry.Status = "failed"
 	entry.DurationMs = time.Since(started).Milliseconds()
-	if capture.Status() >= 200 && capture.Status() < 300 && !capture.overflow {
-		var result struct {
-			Choices []struct {
-				Message struct {
-					Content string `json:"content"`
-				} `json:"message"`
-				FinishReason string `json:"finish_reason"`
-			} `json:"choices"`
-		}
-		if common.Unmarshal(recorder.Body.Bytes(), &result) == nil && len(result.Choices) > 0 && result.Choices[0].FinishReason != "length" {
-			if svg, ok := publicPelicanSVG(result.Choices[0].Message.Content); ok {
-				entry.Status = "completed"
-				entry.SVG = model.LongText(svg)
-			}
-		}
+	status, svg, finish := publicPelicanResult(capture.Status(), capture.overflow, recorder.Body.Bytes())
+	if c.Request.Context().Err() != nil {
+		status, svg = "interrupted", ""
 	}
+	entry.Status, entry.SVG = status, model.LongText(svg)
+	// Keep diagnostic metadata, never model content or upstream error text.
+	logger.LogInfo(c, fmt.Sprintf("public pelican test result: id=%s status=%s http_status=%d response_bytes=%d finish_length=%t", entry.PublicID, status, capture.Status(), recorder.Body.Len(), finish == "length"))
 	updated := model.DB.Model(&model.PublicPelicanTest{}).Where("id = ? AND status = ?", entry.ID, "processing").Updates(map[string]any{"status": entry.Status, "duration_ms": entry.DurationMs, "svg": entry.SVG})
 	if updated.Error != nil {
 		common.ApiErrorMsg(c, "Failed to save public test")
@@ -151,7 +168,186 @@ func PreparePublicPelicanTest(c *gin.Context) {
 	if updated.RowsAffected == 0 {
 		entry.Status = "withdrawn"
 	}
-	common.ApiSuccess(c, entry)
+	common.ApiSuccess(c, gin.H{"id": entry.PublicID, "model": entry.ModelName, "status": entry.Status, "created_at": entry.CreatedAt, "duration_ms": entry.DurationMs, "request_effort": c.GetString("public_test_effort")})
+}
+
+// publicPelicanResult distinguishes request failures from unusable generated
+// output. A complete validated SVG remains usable even if trailing text hit a
+// provider's length limit. Reasoning content is never used as the result.
+func publicPelicanResult(httpStatus int, overflow bool, body []byte) (string, string, string) {
+	if overflow {
+		return "response_too_large", "", ""
+	}
+	if httpStatus == 524 || httpStatus == http.StatusGatewayTimeout || httpStatus == http.StatusRequestTimeout {
+		return "upstream_timeout", "", ""
+	}
+	if httpStatus < 200 || httpStatus >= 300 {
+		return "upstream_error", "", ""
+	}
+	// Only final-answer deltas are collected. Usage and reasoning remain owned
+	// by the ordinary streaming relay and never enter the published document.
+	if bytes.HasPrefix(bytes.TrimSpace(body), []byte("data:")) || bytes.HasPrefix(bytes.TrimSpace(body), []byte(":")) {
+		var text strings.Builder
+		finish, done := "", false
+		scanner := bufio.NewScanner(bytes.NewReader(body))
+		scanner.Buffer(make([]byte, 4096), publicTestResponseLimit)
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			data, ok := strings.CutPrefix(line, "data:")
+			if !ok {
+				continue
+			}
+			data = strings.TrimSpace(data)
+			if data == "[DONE]" {
+				done = true
+				break
+			}
+			var event struct {
+				Error   any `json:"error"`
+				Choices []struct {
+					Index int `json:"index"`
+					Delta struct {
+						Content string `json:"content"`
+					} `json:"delta"`
+					FinishReason string `json:"finish_reason"`
+				} `json:"choices"`
+			}
+			if common.UnmarshalJsonStr(data, &event) != nil {
+				return "invalid_response", "", finish
+			}
+			if event.Error != nil {
+				return "upstream_error", "", finish
+			}
+			for _, choice := range event.Choices {
+				if choice.Index != 0 {
+					continue
+				}
+				if text.Len()+len(choice.Delta.Content) > publicTestResponseLimit {
+					return "response_too_large", "", finish
+				}
+				text.WriteString(choice.Delta.Content)
+				if choice.FinishReason != "" {
+					finish = choice.FinishReason
+				}
+			}
+		}
+		if scanner.Err() != nil {
+			return "invalid_response", "", finish
+		}
+		if !done || finish == "" {
+			return "stream_incomplete", "", finish
+		}
+		normalized, err := common.Marshal(gin.H{"choices": []gin.H{{"message": gin.H{"content": text.String()}, "finish_reason": finish}}})
+		if err != nil {
+			return "invalid_response", "", finish
+		}
+		return publicPelicanResult(httpStatus, false, normalized)
+	}
+	var result struct {
+		Choices []struct {
+			Message struct {
+				Content any `json:"content"`
+			} `json:"message"`
+			FinishReason string `json:"finish_reason"`
+		} `json:"choices"`
+	}
+	if common.Unmarshal(body, &result) != nil || len(result.Choices) == 0 {
+		return "invalid_response", "", ""
+	}
+	choice := result.Choices[0]
+	if choice.FinishReason == "content_filter" {
+		return "upstream_error", "", choice.FinishReason
+	}
+	var content strings.Builder
+	switch value := choice.Message.Content.(type) {
+	case string:
+		content.WriteString(value)
+	case []any:
+		for _, part := range value {
+			if block, ok := part.(map[string]any); ok && (block["type"] == "text" || block["type"] == "output_text") {
+				if text, ok := block["text"].(string); ok {
+					content.WriteString(text)
+				}
+			}
+		}
+	}
+	if svg, ok := publicPelicanSVG(content.String()); ok {
+		return "completed", svg, choice.FinishReason
+	}
+	if choice.FinishReason == "length" {
+		return "truncated", "", choice.FinishReason
+	}
+	if strings.TrimSpace(content.String()) == "" {
+		return "empty_output", "", choice.FinishReason
+	}
+	return "invalid_svg", "", choice.FinishReason
+}
+
+// RelayPublicPelican keeps compatibility retries within the same publication
+// receipt. Each ordinary relay attempt owns its normal reserve/refund cycle.
+func RelayPublicPelican(c *gin.Context) {
+	relayPublicPelicanEffort(c, func(c *gin.Context) { Relay(c, types.RelayFormatOpenAI) })
+}
+
+func relayPublicPelicanEffort(c *gin.Context, relay func(*gin.Context)) {
+	var request map[string]any
+	if common.UnmarshalBodyReusable(c, &request) != nil {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+	originalWriter := c.Writer
+	defer func() { c.Writer = originalWriter }()
+	for _, effort := range []string{"max", "xhigh", "high", "medium", "low", ""} {
+		request["reasoning_effort"] = effort
+		if effort == "" {
+			delete(request, "reasoning_effort")
+		}
+		body, err := common.Marshal(request)
+		if err != nil {
+			c.Writer = originalWriter
+			c.Status(http.StatusInternalServerError)
+			return
+		}
+		common.CleanupBodyStorage(c)
+		c.Set(common.KeyRequestBody, nil)
+		c.Request.Body = io.NopCloser(bytes.NewReader(body))
+		c.Request.ContentLength = int64(len(body))
+		recorder := httptest.NewRecorder()
+		captureContext, _ := gin.CreateTestContext(recorder)
+		capture := &publicTestCapture{ResponseWriter: captureContext.Writer}
+		c.Writer = capture
+		relay(c)
+		c.Writer = originalWriter
+		var failure struct {
+			Error struct {
+				Message string `json:"message"`
+				Param   string `json:"param"`
+			} `json:"error"`
+			Usage   any   `json:"usage"`
+			Choices []any `json:"choices"`
+		}
+		// Only a definitive parameter rejection permits another attempt. Never
+		// retry auth/quota errors, transport failures, partial output or usage.
+		rejected := false
+		if !capture.overflow && (capture.Status() == http.StatusBadRequest || capture.Status() == http.StatusUnprocessableEntity) && common.Unmarshal(recorder.Body.Bytes(), &failure) == nil && failure.Usage == nil && len(failure.Choices) == 0 {
+			message := strings.ToLower(failure.Error.Message)
+			reasoning := failure.Error.Param == "reasoning_effort" || strings.Contains(message, "reasoning_effort") || strings.Contains(message, "reasoning effort")
+			rejected = reasoning && (strings.Contains(message, "unsupported") || strings.Contains(message, "not support") || strings.Contains(message, "invalid") || strings.Contains(message, "supported values") || strings.Contains(message, "not allowed"))
+		}
+		if rejected && effort != "" && c.Request.Context().Err() == nil {
+			continue
+		}
+		if capture.overflow {
+			c.Status(http.StatusBadGateway)
+			return
+		}
+		if effort == "" {
+			effort = "default"
+		}
+		c.Set("public_test_effort", effort)
+		c.Data(capture.Status(), "application/json", recorder.Body.Bytes())
+		return
+	}
 }
 
 // publicPelicanSVG allows bounded SVG with declarative animation. It is served in an image
@@ -295,6 +491,7 @@ func PublicPelicanTestContent(c *gin.Context) {
 }
 
 func GetOwnPublicPelicanTest(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	if c.GetBool("use_access_token") {
 		c.AbortWithStatus(http.StatusForbidden)
 		return
@@ -304,7 +501,12 @@ func GetOwnPublicPelicanTest(c *gin.Context) {
 		c.AbortWithStatus(http.StatusNotFound)
 		return
 	}
-	common.ApiSuccess(c, entry)
+	items := []model.PublicPelicanTest{entry}
+	if resolvePublicPelicanTaskStatuses(items) != nil {
+		common.ApiErrorMsg(c, "Failed to load public tests")
+		return
+	}
+	common.ApiSuccess(c, items[0])
 }
 
 func WithdrawPublicPelicanTest(c *gin.Context) {

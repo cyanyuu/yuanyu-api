@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -191,7 +192,7 @@ func TestPublicPelicanLifecycleAcrossDatabases(t *testing.T) {
 			require.NoError(t, db.Create(&model.User{Id: 8291, Username: "pelican-owner", Group: "default", Quota: 10000, Status: common.UserStatusEnabled}).Error)
 			// A new table is added to an existing database; repeated migration must
 			// preserve existing user data and the public-ID uniqueness guarantee.
-			require.NoError(t, db.AutoMigrate(&model.PublicPelicanTest{}))
+			require.NoError(t, db.AutoMigrate(&model.PublicPelicanTest{}, &model.SystemTask{}, &model.SystemTaskLock{}))
 			require.NoError(t, db.AutoMigrate(&model.PublicPelicanTest{}))
 			require.True(t, db.Migrator().HasIndex(&model.PublicPelicanTest{}, "PublicID"))
 			var user model.User
@@ -205,15 +206,17 @@ func TestPublicPelicanLifecycleAcrossDatabases(t *testing.T) {
 			router.POST("/pg/public-tests", PublicTestSessionGuard, PreparePublicPelicanTest, PreparePlaygroundMedia, func(c *gin.Context) {
 				calls++
 				var body struct {
-					Model     string                           `json:"model"`
-					MaxTokens int                              `json:"max_tokens"`
-					Stream    bool                             `json:"stream"`
-					Messages  []struct{ Role, Content string } `json:"messages"`
+					Model           string                           `json:"model"`
+					MaxTokens       int                              `json:"max_tokens"`
+					ReasoningEffort string                           `json:"reasoning_effort"`
+					Stream          bool                             `json:"stream"`
+					Messages        []struct{ Role, Content string } `json:"messages"`
 				}
 				require.NoError(t, common.UnmarshalBodyReusable(c, &body))
 				assert.Equal(t, "text-alias", body.Model)
-				assert.Equal(t, 8192, body.MaxTokens)
-				assert.False(t, body.Stream)
+				assert.Equal(t, 32768, body.MaxTokens)
+				assert.Equal(t, "max", body.ReasoningEffort)
+				assert.True(t, body.Stream)
 				require.Len(t, body.Messages, 1)
 				assert.Equal(t, pelicanPrompt, body.Messages[0].Content)
 				info, err := relaycommon.GenRelayInfo(c, types.RelayFormatOpenAI, nil, nil)
@@ -233,6 +236,8 @@ func TestPublicPelicanLifecycleAcrossDatabases(t *testing.T) {
 				c.JSON(200, gin.H{"choices": []gin.H{{"message": gin.H{"content": output}, "finish_reason": "stop"}}})
 			})
 			router.GET("/api/public-tests", ListPublicPelicanTests)
+			router.GET("/api/public-tests/mine", ListOwnPublicPelicanTasks)
+			router.POST("/submit", PublicTestSessionGuard, SubmitPublicPelicanTest)
 			router.GET("/api/public-tests/:id/svg", PublicPelicanTestContent)
 			router.GET("/api/public-tests/:id/status", GetOwnPublicPelicanTest)
 			router.DELETE("/api/public-tests/:id", PublicTestSessionGuard, WithdrawPublicPelicanTest)
@@ -274,12 +279,17 @@ func TestPublicPelicanLifecycleAcrossDatabases(t *testing.T) {
 			response = send("GET", "/api/public-tests", "")
 			assert.Contains(t, response.Body.String(), `"can_withdraw":true`)
 			require.Equal(t, 200, send("DELETE", "/api/public-tests/"+id, "").Code)
+			var deleted model.PublicPelicanTest
+			require.NoError(t, db.Where("public_id = ?", id).First(&deleted).Error)
+			assert.Empty(t, deleted.SVG, "deleting a result erases the SVG")
+			assert.Contains(t, send("POST", "/pg/public-tests", body).Body.String(), `"status":"withdrawn"`)
+			assert.Equal(t, 1, calls, "deleted request IDs must not trigger another paid generation")
 			assert.Equal(t, 404, send("GET", "/api/public-tests/"+id+"/svg", "").Code)
 			assert.NotContains(t, send("GET", "/api/public-tests", "").Body.String(), id)
 			// Failed/unsafe output is not published.
 			output = `<svg onload="alert(1)"></svg>`
 			badBody := strings.ReplaceAll(body, id, uuid.NewString())
-			assert.Contains(t, send("POST", "/pg/public-tests", badBody).Body.String(), `"status":"failed"`)
+			assert.Contains(t, send("POST", "/pg/public-tests", badBody).Body.String(), `"status":"invalid_svg"`)
 			assert.Equal(t, 2, calls)
 			output = `<svg><circle r="4"/></svg>`
 			withdrawDuringGeneration = true
@@ -311,6 +321,195 @@ func TestPublicPelicanLifecycleAcrossDatabases(t *testing.T) {
 			owner, role = 8292, common.RoleAdminUser
 			assert.Equal(t, http.StatusOK, send("DELETE", "/api/public-tests/"+rows[0].PublicID, "").Code)
 			assert.Equal(t, http.StatusNotFound, send("GET", "/api/public-tests/"+rows[0].PublicID+"/svg", "").Code)
+			owner, role = 8291, common.RoleCommonUser
+			queuedID := uuid.NewString()
+			queuedBody := strings.ReplaceAll(body, id, queuedID)
+			beforeCalls := calls
+			response = send("POST", "/submit", queuedBody)
+			require.Equal(t, http.StatusAccepted, response.Code)
+			assert.Contains(t, response.Body.String(), `"status":"queued"`)
+			assert.Equal(t, beforeCalls, calls, "enqueue never calls the model")
+			replayed := send("POST", "/submit", queuedBody)
+			assert.Equal(t, http.StatusOK, replayed.Code)
+			assert.Contains(t, replayed.Body.String(), `"background_task":true`)
+			assert.Contains(t, send("POST", "/submit", strings.ReplaceAll(queuedBody, queuedID, uuid.NewString())).Body.String(), "already queued or running")
+			var queueCount int64
+			require.NoError(t, db.Model(&model.SystemTask{}).Where("type = ?", publicPelicanTaskType).Count(&queueCount).Error)
+			assert.EqualValues(t, 1, queueCount)
+			var queuedTask model.SystemTask
+			require.NoError(t, db.Where("task_id = ?", "pelican_"+queuedID).First(&queuedTask).Error)
+			claimed, ok, err := model.ClaimSystemTask(queuedTask.ID, publicPelicanTaskType, "test-runner", common.GetTimestamp()+60)
+			require.NoError(t, err)
+			require.True(t, ok)
+			workerCalls := 0
+			worker := publicPelicanTaskHandler{handlers: []gin.HandlerFunc{PreparePublicPelicanTest, PreparePlaygroundMedia, func(c *gin.Context) {
+				workerCalls++
+				assert.Equal(t, 8291, c.GetInt("id"))
+				assert.True(t, c.GetBool("playground"))
+				assert.NoError(t, c.Request.Context().Err())
+				c.JSON(200, gin.H{"choices": []gin.H{{"message": gin.H{"content": "<svg></svg>"}, "finish_reason": "stop"}}})
+			}}}
+			worker.Run(context.Background(), claimed, "test-runner")
+			assert.Equal(t, 1, workerCalls)
+			assert.Contains(t, send("GET", "/api/public-tests/"+queuedID+"/status", "").Body.String(), `"status":"completed"`)
+			ownList := send("GET", "/api/public-tests/mine", "")
+			assert.Contains(t, ownList.Body.String(), queuedID)
+			assert.Contains(t, ownList.Body.String(), `"background_task":true`)
+			assert.NotContains(t, ownList.Body.String(), "user_id")
+			assert.NotContains(t, ownList.Body.String(), "<svg")
+			owner = 8292
+			assert.NotContains(t, send("GET", "/api/public-tests/mine", "").Body.String(), queuedID)
+			owner = 8291
+			assert.Contains(t, send("POST", "/submit", queuedBody).Body.String(), `"status":"completed"`)
+			assert.Equal(t, 1, workerCalls)
+			deletedID := uuid.NewString()
+			require.Equal(t, 202, send("POST", "/submit", strings.ReplaceAll(body, id, deletedID)).Code)
+			require.Equal(t, 200, send("DELETE", "/api/public-tests/"+deletedID, "").Code)
+			// Clear the prior primary key before loading another row.
+			queuedTask = model.SystemTask{}
+			require.NoError(t, db.Where("task_id = ?", "pelican_"+deletedID).First(&queuedTask).Error)
+			claimed, ok, err = model.ClaimSystemTask(queuedTask.ID, publicPelicanTaskType, "test-runner", common.GetTimestamp()+60)
+			require.NoError(t, err)
+			require.True(t, ok)
+			worker.Run(context.Background(), claimed, "test-runner")
+			assert.Equal(t, 1, workerCalls, "withdrawn queued jobs must not spend quota")
+			lostID := uuid.NewString()
+			require.Equal(t, 202, send("POST", "/submit", strings.ReplaceAll(body, id, lostID)).Code)
+			queuedTask = model.SystemTask{}
+			require.NoError(t, db.Where("task_id = ?", "pelican_"+lostID).First(&queuedTask).Error)
+			claimed, ok, err = model.ClaimSystemTask(queuedTask.ID, publicPelicanTaskType, "expired-runner", common.GetTimestamp()+60)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.NoError(t, db.Model(&model.PublicPelicanTest{}).Where("public_id = ?", lostID).Update("status", "processing").Error)
+			require.NoError(t, model.MarkSystemTaskLeaseExpired(claimed.TaskID))
+			require.NoError(t, model.ReleaseSystemTaskLock(claimed.TaskID, "expired-runner"))
+			assert.Contains(t, send("GET", "/api/public-tests/"+lostID+"/status", "").Body.String(), `"status":"interrupted"`)
+			assert.Contains(t, send("GET", "/api/public-tests/mine", "").Body.String(), `"status":"interrupted"`)
+			assert.Contains(t, send("POST", "/submit", strings.ReplaceAll(body, id, lostID)).Body.String(), `"status":"interrupted"`)
+			cancelledID := uuid.NewString()
+			require.Equal(t, http.StatusAccepted, send("POST", "/submit", strings.ReplaceAll(body, id, cancelledID)).Code)
+			queuedTask = model.SystemTask{}
+			require.NoError(t, db.Where("task_id = ?", "pelican_"+cancelledID).First(&queuedTask).Error)
+			claimed, ok, err = model.ClaimSystemTask(queuedTask.ID, publicPelicanTaskType, "test-runner", common.GetTimestamp()+60)
+			require.NoError(t, err)
+			require.True(t, ok)
+			cancelledCtx, cancel := context.WithCancel(context.Background())
+			cancel()
+			worker.Run(cancelledCtx, claimed, "test-runner")
+			assert.Equal(t, 1, workerCalls, "cancelled workers must not start paid generation")
+			assert.Contains(t, send("GET", "/api/public-tests/"+cancelledID+"/status", "").Body.String(), `"status":"interrupted"`)
 		})
 	}
+}
+
+func TestPublicPelicanReasoningFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		status   int
+		failure  string
+		accepted string
+		want     []string
+	}{
+		{"max supported", 400, `{"error":{"message":"unsupported reasoning_effort"}}`, "max", []string{"max"}},
+		{"highest supported", 400, `{"error":{"message":"unsupported reasoning_effort"}}`, "high", []string{"max", "xhigh", "high"}},
+		{"no reasoning parameter", 422, `{"error":{"param":"reasoning_effort","message":"unsupported parameter"}}`, "", []string{"max", "xhigh", "high", "medium", "low", ""}},
+		{"auth failure", 401, `{"error":{"message":"invalid reasoning_effort"}}`, "", []string{"max"}},
+		{"quota failure", 400, `{"error":{"message":"insufficient quota"}}`, "", []string{"max"}},
+		{"server failure", 500, `{"error":{"message":"unsupported reasoning_effort"}}`, "", []string{"max"}},
+		{"partial output", 400, `{"error":{"message":"unsupported reasoning_effort"},"choices":[{"message":{"content":"partial"}}]}`, "", []string{"max"}},
+		{"usage present", 400, `{"error":{"message":"unsupported reasoning_effort"},"usage":{"total_tokens":5}}`, "", []string{"max"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router := gin.New()
+			var attempts []string
+			router.POST("/test", func(c *gin.Context) {
+				relayPublicPelicanEffort(c, func(c *gin.Context) {
+					var request struct {
+						ReasoningEffort string `json:"reasoning_effort"`
+						MaxTokens       int    `json:"max_tokens"`
+						Model           string `json:"model"`
+					}
+					require.NoError(t, common.UnmarshalBodyReusable(c, &request))
+					attempts = append(attempts, request.ReasoningEffort)
+					assert.Equal(t, 32768, request.MaxTokens)
+					assert.Equal(t, "alias", request.Model)
+					if request.ReasoningEffort == tc.accepted {
+						c.JSON(200, gin.H{"choices": []gin.H{{"message": gin.H{"content": "<svg></svg>"}}}})
+						return
+					}
+					c.Data(tc.status, "application/json", []byte(tc.failure))
+				})
+				if tc.name == "highest supported" {
+					assert.Equal(t, "high", c.GetString("public_test_effort"))
+				}
+			})
+			response := httptest.NewRecorder()
+			request := httptest.NewRequest("POST", "/test", strings.NewReader(`{"model":"alias","max_tokens":32768,"reasoning_effort":"max"}`))
+			request.Header.Set("Content-Type", "application/json")
+			router.ServeHTTP(response, request)
+			assert.Equal(t, tc.want, attempts)
+			if len(tc.want) > 1 || tc.accepted == "max" {
+				assert.Equal(t, 200, response.Code)
+			} else {
+				assert.Equal(t, tc.status, response.Code)
+			}
+		})
+	}
+}
+
+func TestPublicPelicanResultClassification(t *testing.T) {
+	for _, tc := range []struct{ name, content, finish, want string }{
+		{"complete", `<svg><circle r="4"/></svg>`, "stop", "completed"},
+		{"complete despite length marker", `<svg><circle r="4"/></svg>`, "length", "completed"},
+		{"truncated SVG", `<svg><circle`, "length", "truncated"},
+		{"reasoning exhausted output", ``, "length", "truncated"},
+		{"no final answer", ``, "stop", "empty_output"},
+		{"unsafe SVG", `<svg onload="alert(1)"></svg>`, "stop", "invalid_svg"},
+		{"blocked SVG", `<svg></svg>`, "content_filter", "upstream_error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := common.Marshal(gin.H{"choices": []gin.H{{"message": gin.H{"content": tc.content, "reasoning_content": "private reasoning"}, "finish_reason": tc.finish}}})
+			require.NoError(t, err)
+			status, svg, finish := publicPelicanResult(200, false, body)
+			assert.Equal(t, tc.want, status)
+			assert.Equal(t, tc.finish, finish)
+			if status == "completed" {
+				assert.Equal(t, tc.content, svg)
+			} else {
+				assert.Empty(t, svg)
+			}
+		})
+	}
+	body := []byte(`{"choices":[{"message":{"content":[{"type":"text","text":"<svg>"},{"type":"text","text":"</svg>"}]},"finish_reason":"stop"}]}`)
+	status, svg, _ := publicPelicanResult(200, false, body)
+	assert.Equal(t, "completed", status)
+	assert.Equal(t, "<svg></svg>", svg)
+	status, _, _ = publicPelicanResult(500, false, body)
+	assert.Equal(t, "upstream_error", status)
+	status, _, _ = publicPelicanResult(200, true, body)
+	assert.Equal(t, "response_too_large", status)
+	status, _, _ = publicPelicanResult(200, false, []byte(`{"data":[]}`))
+	assert.Equal(t, "invalid_response", status)
+}
+
+func TestPublicPelicanStreamResult(t *testing.T) {
+	for _, tc := range []struct{ name, events, want string }{
+		{"streamed SVG", "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"private\"}}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"<svg>\"}}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"</svg>\"},\"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"total_tokens\":25}}\n\ndata: [DONE]\n\n", "completed"},
+		{"disconnected stream", "data: {\"choices\":[{\"delta\":{\"content\":\"<svg></svg>\"}}]}\n\n", "stream_incomplete"},
+		{"streamed error", "data: {\"error\":{\"message\":\"failure\"}}\n\ndata: [DONE]\n\n", "upstream_error"},
+		{"truncated output", "data: {\"choices\":[{\"delta\":{\"content\":\"<svg>\"},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n", "truncated"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, svg, _ := publicPelicanResult(200, false, []byte(tc.events))
+			assert.Equal(t, tc.want, status)
+			if status == "completed" {
+				assert.Equal(t, "<svg></svg>", svg)
+			} else {
+				assert.Empty(t, svg)
+			}
+		})
+	}
+	status, svg, _ := publicPelicanResult(524, false, []byte(`{"error":{"message":"timeout"}}`))
+	assert.Equal(t, "upstream_timeout", status)
+	assert.Empty(t, svg)
 }

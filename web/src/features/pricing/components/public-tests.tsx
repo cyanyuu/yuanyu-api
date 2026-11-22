@@ -23,6 +23,10 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
+import {
+  type PublicTestTask,
+  usePublicTestTasks,
+} from '../hooks/use-public-test-tasks'
 import type { PricingModel } from '../types'
 
 type PublicTest = {
@@ -32,6 +36,7 @@ type PublicTest = {
   created_at: number
   duration_ms: number
   can_withdraw?: boolean
+  request_effort?: string
 }
 type PublicTestPage = { items: PublicTest[]; next_before: number }
 
@@ -96,6 +101,10 @@ function PublicTestDialog(props: {
     getNextPageParam: (page) => page.next_before || undefined,
     enabled: props.open,
   })
+  const ownTasks = usePublicTestTasks(props.open)
+  const activeTask = ownTasks.data?.find(
+    (task) => task.status === 'queued' || task.status === 'processing'
+  )
   const generation = useMutation({
     mutationFn: async (testId: string): Promise<PublicTest> => {
       const response = await api.post(
@@ -106,13 +115,15 @@ function PublicTestDialog(props: {
           model: model?.model_name,
           group,
         },
-        { timeout: 0, skipErrorHandler: true }
+        { skipErrorHandler: true }
       )
       return requireServerSuccess(response.data).data
     },
     retry: false,
-    onSuccess: () =>
-      void client.invalidateQueries({ queryKey: ['public-tests'] }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['public-tests'] })
+      void client.invalidateQueries({ queryKey: ['public-test-tasks'] })
+    },
     onError: (error) => handleServerError(error),
   })
   const checkStatus = useMutation({
@@ -120,8 +131,13 @@ function PublicTestDialog(props: {
       const response = await api.get(`/api/public-tests/${requestId}/status`)
       return requireServerSuccess(response.data).data
     },
-    onSuccess: () =>
-      void client.invalidateQueries({ queryKey: ['public-tests'] }),
+    onSuccess: (entry) => {
+      client.setQueryData<PublicTestTask[]>(
+        ['public-test-tasks', user?.id],
+        (tasks) => tasks?.map((task) => (task.id === entry.id ? entry : task))
+      )
+      void client.invalidateQueries({ queryKey: ['public-tests'] })
+    },
     onError: (error) => handleServerError(error),
   })
   const withdrawal = useMutation({
@@ -132,12 +148,54 @@ function PublicTestDialog(props: {
     onSuccess: () => {
       setWithdraw(null)
       void client.invalidateQueries({ queryKey: ['public-tests'] })
+      void client.invalidateQueries({ queryKey: ['public-test-tasks'] })
     },
     onError: (error) => handleServerError(error),
   })
-  const current = checkStatus.data || generation.data
+  const current =
+    ownTasks.data?.find((task) => task.id === requestId) ||
+    checkStatus.data ||
+    generation.data
   const entries = gallery.data?.pages.flatMap((page) => page.items) || []
-  const terminal = current && current.status !== 'processing'
+  const terminal = current && !['queued', 'processing'].includes(current.status)
+  const failureMessages: Record<string, string> = {
+    interrupted: t(
+      'The background task was interrupted. It will not be automatically regenerated.'
+    ),
+    upstream_timeout: t(
+      'The upstream proxy timed out while waiting for the model. No result was published. This is not a context length error.'
+    ),
+    stream_incomplete: t(
+      'The upstream stream ended before completion. No result was published.'
+    ),
+    truncated: t(
+      'The upstream stopped at its output limit before returning a complete SVG. Reasoning tokens may share this limit. Generated tokens follow normal billing rules.'
+    ),
+    empty_output: t(
+      'The upstream returned no final text. Reasoning alone is not an SVG result. Generated tokens follow normal billing rules.'
+    ),
+    invalid_svg: t(
+      'The returned SVG is malformed or contains unsupported or unsafe content. Generated tokens follow normal billing rules.'
+    ),
+    invalid_response: t(
+      'The upstream response did not contain a readable text result.'
+    ),
+    upstream_error: t(
+      'The upstream request failed or its output was blocked. No result was published.'
+    ),
+    response_too_large: t(
+      'The upstream response exceeded the public test size limit. No result was published.'
+    ),
+    failed: t(
+      'The model did not return a complete, safe SVG. Any generated tokens follow normal billing rules.'
+    ),
+  }
+  const taskStatusLabels: Record<string, string> = {
+    ...failureMessages,
+    queued: t('Queued'),
+    processing: t('Generating...'),
+    completed: t('SVG published'),
+  }
   return (
     <>
       <Dialog
@@ -157,7 +215,7 @@ function PublicTestDialog(props: {
             <h2 className='font-semibold'>{t('Pelican riding a bicycle')}</h2>
             <p className='text-muted-foreground text-sm'>
               {t(
-                'Every model receives the same prompt and an output limit of 8192 tokens. This is a text generation test, billed to your own quota.'
+                'Every model receives the same prompt and an output limit of 32768 tokens. Reasoning starts at max and falls back only when the upstream explicitly rejects it. This text generation test uses your own quota.'
               )}
             </p>
             {!user ? (
@@ -178,6 +236,7 @@ function PublicTestDialog(props: {
                     !consent ||
                     !supported ||
                     !group ||
+                    activeTask ||
                     generation.isPending ||
                     requestId
                   ) {
@@ -216,7 +275,7 @@ function PublicTestDialog(props: {
                   <p className='text-sm font-medium'>{t('Prompt')}</p>
                   <p className='text-muted-foreground text-sm'>
                     {t(
-                      'Generate a self-contained animated SVG of a pelican riding a bicycle. Animate the rotating wheels and pedaling legs in a seamless loop using CSS keyframes or SVG SMIL. Do not use JavaScript or external resources. Return only the SVG code, without Markdown fences or explanation.'
+                      'Generate an animated looping SVG of a pelican riding a bicycle. The wheels spin, pedals rotate, the pelican’s legs move in sync with the pedals, physically coherent, smooth infinite loop. Use only native SVG animateTransform, NO JavaScript. Return only the full standalone SVG code, no explanations, no extra text.'
                     )}
                   </p>
                 </div>
@@ -240,7 +299,11 @@ function PublicTestDialog(props: {
                   <Button
                     type='submit'
                     disabled={
-                      !consent || !supported || !group || generation.isPending
+                      !consent ||
+                      !supported ||
+                      !group ||
+                      generation.isPending ||
+                      Boolean(activeTask)
                     }
                   >
                     {t('Run and publish')}
@@ -251,18 +314,28 @@ function PublicTestDialog(props: {
                 )}
                 {requestId && !generation.isPending && (
                   <>
+                    {current?.request_effort && (
+                      <p className='text-muted-foreground text-sm'>
+                        {t('Request reasoning effort: {{effort}}', {
+                          effort: current.request_effort,
+                        })}
+                      </p>
+                    )}
                     <p role='status' className='text-sm'>
-                      {t(
-                        current?.status === 'completed'
-                          ? 'SVG published'
-                          : 'Check the test status before starting another generation. Charges follow the normal generation billing rules.'
-                      )}
+                      {current &&
+                      ['queued', 'processing'].includes(current.status)
+                        ? t(
+                            'Task submitted. You can close this dialog; you will be notified when it finishes.'
+                          )
+                        : t(
+                            current?.status === 'completed'
+                              ? 'SVG published'
+                              : 'Check the test status before starting another generation. Charges follow the normal generation billing rules.'
+                          )}
                     </p>
-                    {current?.status === 'failed' && (
+                    {current && failureMessages[current.status] && (
                       <p role='alert' className='text-destructive text-sm'>
-                        {t(
-                          'The model did not return a complete, safe SVG. Any generated tokens follow normal billing rules.'
-                        )}
+                        {failureMessages[current.status]}
                       </p>
                     )}
                     <Button
@@ -306,6 +379,45 @@ function PublicTestDialog(props: {
             aria-label={t('Public test results')}
           >
             <h2 className='font-semibold'>{t('Public test results')}</h2>
+            {user && (
+              <section className='space-y-2' aria-label={t('My test tasks')}>
+                <h3 className='text-sm font-medium'>{t('My test tasks')}</h3>
+                {(ownTasks.data || [])
+                  .filter(
+                    (task) =>
+                      task.model === model.model_name &&
+                      task.status !== 'withdrawn'
+                  )
+                  .slice(0, 10)
+                  .map((task) => (
+                    <div
+                      key={task.id}
+                      className='flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm'
+                    >
+                      <div className='min-w-0 space-y-1'>
+                        <p className='break-all'>{task.model}</p>
+                        <p role='status'>
+                          {taskStatusLabels[task.status] || t('Failed')}
+                        </p>
+                      </div>
+                      <Button
+                        variant='ghost'
+                        size='sm'
+                        onClick={() => setWithdraw(task)}
+                      >
+                        {t('Delete test result')}
+                      </Button>
+                    </div>
+                  ))}
+                {activeTask && (
+                  <p className='text-muted-foreground text-sm'>
+                    {t(
+                      'Task submitted. You can close this dialog; you will be notified when it finishes.'
+                    )}
+                  </p>
+                )}
+              </section>
+            )}
             {gallery.isLoading && <LoadingState />}
             {gallery.isError && (
               <Button variant='outline' onClick={() => void gallery.refetch()}>
@@ -349,7 +461,7 @@ function PublicTestDialog(props: {
                         variant='ghost'
                         onClick={() => setWithdraw(entry)}
                       >
-                        {t('Withdraw result')}
+                        {t('Delete test result')}
                       </Button>
                     )}
                   </div>
@@ -378,11 +490,12 @@ function PublicTestDialog(props: {
         onOpenChange={(value) => {
           if (!value && !withdrawal.isPending) setWithdraw(null)
         }}
-        title={t('Withdraw result')}
+        title={t('Delete test result')}
         desc={t(
-          'This result will no longer be publicly visible. Generation charges are not refunded.'
+          'Delete this test result? Its SVG will be removed and will no longer be public. Generation charges are not refunded.'
         )}
-        confirmText={t('Withdraw result')}
+        confirmText={t('Delete test result')}
+        destructive
         isLoading={withdrawal.isPending}
         handleConfirm={() => {
           if (withdraw) withdrawal.mutate(withdraw)
