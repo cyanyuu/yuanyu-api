@@ -48,6 +48,7 @@ import {
   getOptionLoadErrorMessage,
   shouldClearModelForGroup,
 } from '../lib'
+import { getModelsForMode } from '../lib/model-selection'
 import type { GroupOption, ModelOption, PlaygroundConfig } from '../types'
 
 type UsePlaygroundOptionsParams = {
@@ -119,14 +120,22 @@ export function usePlaygroundOptions({
     if (!modelsData) return
 
     setModels(modelsData)
-    const fallback = getModelFallback(modelsData, currentModel)
+    const fallback = getModelFallback(
+      getModelsForMode(modelsData, 'chat'),
+      currentModel
+    )
 
     if (fallback) {
       updateConfig('model', fallback)
       return
     }
 
-    if (shouldClearModelForGroup(modelsData, currentModel)) {
+    if (
+      shouldClearModelForGroup(
+        getModelsForMode(modelsData, 'chat'),
+        currentModel
+      )
+    ) {
       updateConfig('model', '')
     }
   }, [modelsData, currentModel, setModels, updateConfig])

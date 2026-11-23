@@ -26,6 +26,16 @@ export const MAX_LOADED_MESSAGE_CHARS = 40_000
 
 export const playgroundConfigSchema = z.object({
   model: z.string().optional(),
+  modeModels: z
+    .record(
+      z.string(),
+      z.object({
+        chat: z.string().optional(),
+        image: z.string().optional(),
+        video: z.string().optional(),
+      })
+    )
+    .optional(),
   group: z.string().optional(),
   temperature: z.number().optional(),
   top_p: z.number().optional(),

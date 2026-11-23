@@ -120,6 +120,10 @@ export interface ChatCompletionResponse {
 // Configuration types
 export interface PlaygroundConfig {
   model: string
+  modeModels?: Record<
+    string,
+    Partial<Record<'chat' | 'image' | 'video', string>>
+  >
   group: string
   temperature: number
   top_p: number

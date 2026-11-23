@@ -30,11 +30,12 @@ import {
   usePlaygroundOptions,
   usePlaygroundState,
 } from './hooks'
-import { getModelMode, type PlaygroundMode } from './lib/media'
+import type { PlaygroundMode } from './lib/media'
+import { getModeModel, getModelsForMode } from './lib/model-selection'
 
 export function Playground() {
   const { t } = useTranslation()
-  const [modeOverride, setMode] = useState<PlaygroundMode | null>(null)
+  const [mode, setMode] = useState<PlaygroundMode>('chat')
   const {
     config,
     parameterEnabled,
@@ -50,8 +51,21 @@ export function Playground() {
     clearMessages,
   } = usePlaygroundState()
 
+  const chatModels = getModelsForMode(models, 'chat')
+  const chatModel = getModeModel(models, config, 'chat')
+  const chatConfig = { ...config, model: chatModel }
+  const selectModel = (selectedMode: PlaygroundMode, value: string) => {
+    updateConfig('modeModels', {
+      ...config.modeModels,
+      [config.group]: {
+        ...config.modeModels?.[config.group],
+        [selectedMode]: value,
+      },
+    })
+  }
+
   const { sendChat, stopGeneration, isGenerating } = useChatHandler({
-    config,
+    config: chatConfig,
     parameterEnabled,
     onMessageUpdate: updateMessages,
   })
@@ -82,9 +96,6 @@ export function Playground() {
     setModels,
     updateConfig,
   })
-  const mode =
-    modeOverride ??
-    getModelMode(models.find((model) => model.value === config.model))
 
   return (
     <div className='relative flex size-full min-h-0 flex-col overflow-hidden'>
@@ -112,12 +123,12 @@ export function Playground() {
         >
           <PlaygroundMedia
             mode={mediaMode}
-            model={config.model}
+            model={getModeModel(models, config, mediaMode)}
             group={config.group}
-            models={models}
+            models={getModelsForMode(models, mediaMode)}
             groups={groups}
             loading={isLoadingModels}
-            onModelChange={(value) => updateConfig('model', value)}
+            onModelChange={(value) => selectModel(mediaMode, value)}
             onGroupChange={(value) => updateConfig('group', value)}
           />
         </div>
@@ -146,23 +157,18 @@ export function Playground() {
         {/* Input area: center content and constrain to the same container width */}
         <div className='mx-auto w-full max-w-4xl'>
           <PlaygroundInput
-            config={config}
+            config={chatConfig}
             disabled={isGenerating}
             groups={groups}
             groupValue={config.group}
             isGenerating={isGenerating}
             isModelLoading={isLoadingModels}
-            modelValue={config.model}
-            models={models}
+            modelValue={chatModel}
+            models={chatModels}
             onGroupChange={(value) => updateConfig('group', value)}
             onConfigChange={updateConfig}
             onClearMessages={handleClearMessages}
-            onModelChange={(value) => {
-              updateConfig('model', value)
-              setMode(
-                getModelMode(models.find((model) => model.value === value))
-              )
-            }}
+            onModelChange={(value) => selectModel('chat', value)}
             onParameterEnabledChange={updateParameterEnabled}
             onStop={stopGeneration}
             onSubmit={handleSendMessage}
