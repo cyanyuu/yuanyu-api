@@ -1,6 +1,7 @@
 package model
 
 import (
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -279,6 +280,7 @@ func updatePricing() {
 	//这里使用切片而不是Set，因为一个模型可能支持多个端点类型，并且第一个端点是优先使用端点
 	modelSupportEndpointsStr := make(map[string][]string)
 	advancedCustomConfigs := loadPricingAdvancedCustomConfigs(enableAbilities)
+	videoPluginChannels := make(map[int]string)
 
 	// 先根据已有能力填充原生端点
 	for _, ability := range enableAbilities {
@@ -287,6 +289,31 @@ func updatePricing() {
 		for _, channelType := range channelTypes {
 			if !common.StringsContains(endpoints, string(channelType)) {
 				endpoints = append(endpoints, string(channelType))
+			}
+		}
+		if ability.ChannelType == constant.ChannelTypeTaskPlugin {
+			key, loaded := videoPluginChannels[ability.ChannelId]
+			if !loaded {
+				var settings dto.ChannelSettings
+				if channel, err := CacheGetChannel(ability.ChannelId); err == nil && channel != nil &&
+					channel.Setting != nil && common.UnmarshalJsonStr(*channel.Setting, &settings) == nil {
+					key = settings.TaskPluginKey
+				}
+				videoPluginChannels[ability.ChannelId] = key
+			}
+			if key != "" {
+				lookupModel := ability.Model
+				if canonical, ok := pluginGeneration.CanonicalModel(lookupModel); ok {
+					lookupModel = canonical
+				} else if alias, ok := ResolveTaskModelAlias(pluginGeneration, lookupModel); ok {
+					lookupModel = alias.Declared
+				}
+				for _, binding := range pluginGeneration.LookupEndpointCandidates(http.MethodPost, "/v1/videos", lookupModel) {
+					if binding.Plugin.Meta.Key == key {
+						endpoints = appendPricingEndpoint(endpoints, string(constant.EndpointTypeOpenAIVideo))
+						break
+					}
+				}
 			}
 		}
 		modelSupportEndpointsStr[ability.Model] = endpoints

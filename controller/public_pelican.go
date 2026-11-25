@@ -159,7 +159,7 @@ func PreparePublicPelicanTest(c *gin.Context) {
 	}
 	entry.Status, entry.SVG = status, model.LongText(svg)
 	// Keep diagnostic metadata, never model content or upstream error text.
-	logger.LogInfo(c, fmt.Sprintf("public pelican test result: id=%s status=%s http_status=%d response_bytes=%d finish_length=%t", entry.PublicID, status, capture.Status(), recorder.Body.Len(), finish == "length"))
+	logger.LogInfo(c, fmt.Sprintf("public pelican test result: id=%s status=%s http_status=%d response_bytes=%d finish_length=%t content_filtered=%t stream_error=%t", entry.PublicID, status, capture.Status(), recorder.Body.Len(), finish == "length", finish == "content_filter", status == "upstream_error" && capture.Status() == http.StatusOK && finish != "content_filter"))
 	updated := model.DB.Model(&model.PublicPelicanTest{}).Where("id = ? AND status = ?", entry.ID, "processing").Updates(map[string]any{"status": entry.Status, "duration_ms": entry.DurationMs, "svg": entry.SVG})
 	if updated.Error != nil {
 		common.ApiErrorMsg(c, "Failed to save public test")

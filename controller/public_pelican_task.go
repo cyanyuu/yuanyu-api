@@ -154,7 +154,8 @@ func (h publicPelicanTaskHandler) Run(ctx context.Context, task *model.SystemTas
 	}
 	workCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
-	request := httptest.NewRequest(http.MethodPost, "http://internal/pg/public-tests", bytes.NewReader(requestBody)).WithContext(workCtx)
+	// Match an incoming HTTP request so the relay appends only the path to the upstream base URL.
+	request := httptest.NewRequest(http.MethodPost, "/pg/public-tests", bytes.NewReader(requestBody)).WithContext(workCtx)
 	request.Header.Set("Content-Type", "application/json")
 	engine := gin.New()
 	pipeline := []gin.HandlerFunc{middleware.RequestId(), middleware.BodyStorageCleanup(), func(c *gin.Context) { c.Set("id", payload.UserID); c.Set("public_test_background", true) }}

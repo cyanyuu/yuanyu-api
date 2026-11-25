@@ -346,6 +346,7 @@ func TestPublicPelicanLifecycleAcrossDatabases(t *testing.T) {
 				workerCalls++
 				assert.Equal(t, 8291, c.GetInt("id"))
 				assert.True(t, c.GetBool("playground"))
+				assert.Equal(t, "/v1/chat/completions", c.Request.URL.String())
 				assert.NoError(t, c.Request.Context().Err())
 				c.JSON(200, gin.H{"choices": []gin.H{{"message": gin.H{"content": "<svg></svg>"}, "finish_reason": "stop"}}})
 			}}}

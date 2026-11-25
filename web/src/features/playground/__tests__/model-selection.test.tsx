@@ -60,20 +60,31 @@ it('isolates group choices, falls back for removed models and clears unsupported
 
 it('restores separate choices after switching workspaces and reloading', async () => {
   useAuthStore.getState().auth.setUser({ id: 1, username: 'test', role: 1 })
-  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+  vi.spyOn(api, 'get').mockImplementation(async (url, config) => {
     if (url === '/api/user/models') {
+      const groupModels =
+        (config?.params as { group?: string } | undefined)?.group ===
+        'video-group'
+          ? getModelsForMode(models, 'video')
+          : models.filter((model) => model.value !== 'video')
       return {
         data: {
           success: true,
-          data: models.map((model) => model.value),
+          data: groupModels.map((model) => model.value),
           supported_endpoint_types: Object.fromEntries(
-            models.map((model) => [model.value, model.endpoints ?? []])
+            groupModels.map((model) => [model.value, model.endpoints ?? []])
           ),
         },
       }
     }
     return {
-      data: { success: true, data: { [DEFAULT_CONFIG.group]: { ratio: 1 } } },
+      data: {
+        success: true,
+        data: {
+          [DEFAULT_CONFIG.group]: { ratio: 1 },
+          'video-group': { ratio: 1 },
+        },
+      },
     }
   })
   const client = new QueryClient({

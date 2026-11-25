@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Combobox } from '@/components/ui/combobox'
 import { Label } from '@/components/ui/label'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { GeneratedImageCard } from '@/features/playground/components/media/generated-image-card'
 import { api } from '@/lib/api'
 import { formatNumber } from '@/lib/format'
@@ -84,7 +85,9 @@ function PublicTestDialog(props: {
   const [requestId, setRequestId] = useState<string | null>(null)
   const model = props.model
   const supported = model.supported_endpoint_types?.includes('openai')
-  const groups = model?.enable_groups || []
+  const groups = (model?.enable_groups || []).filter(
+    (value) => value !== 'default'
+  )
   const group = groups.includes(selectedGroup)
     ? selectedGroup
     : groups.find((item) => item === user?.group) || groups[0] || ''
@@ -374,14 +377,26 @@ function PublicTestDialog(props: {
               </form>
             )}
           </section>
-          <section
-            className='min-w-0 space-y-4'
-            aria-label={t('Public test results')}
-          >
-            <h2 className='font-semibold'>{t('Public test results')}</h2>
+          <Tabs defaultValue='results' className='min-w-0 gap-4'>
+            <TabsList variant='line'>
+              <TabsTrigger value='results'>
+                {t('Public test results')}
+              </TabsTrigger>
+              {user && (
+                <TabsTrigger value='tasks'>{t('My test tasks')}</TabsTrigger>
+              )}
+            </TabsList>
             {user && (
-              <section className='space-y-2' aria-label={t('My test tasks')}>
-                <h3 className='text-sm font-medium'>{t('My test tasks')}</h3>
+              <TabsContent value='tasks' className='space-y-2'>
+                {ownTasks.isLoading && <LoadingState />}
+                {ownTasks.isError && (
+                  <Button
+                    variant='outline'
+                    onClick={() => void ownTasks.refetch()}
+                  >
+                    {t('Retry')}
+                  </Button>
+                )}
                 {(ownTasks.data || [])
                   .filter(
                     (task) =>
@@ -416,73 +431,80 @@ function PublicTestDialog(props: {
                     )}
                   </p>
                 )}
-              </section>
+              </TabsContent>
             )}
-            {gallery.isLoading && <LoadingState />}
-            {gallery.isError && (
-              <Button variant='outline' onClick={() => void gallery.refetch()}>
-                {t('Retry')}
-              </Button>
-            )}
-            {!gallery.isLoading && !gallery.isError && entries.length === 0 && (
-              <EmptyState
-                icon={Bike}
-                title={t('No public tests yet')}
-                description={t(
-                  'Shared results will appear here after a successful test.'
-                )}
-              />
-            )}
-            <div className='grid items-start gap-4 sm:grid-cols-2'>
-              {entries.map((entry) => (
-                <article key={entry.id} className='min-w-0 space-y-2'>
-                  <GeneratedImageCard
-                    image={{ src: `/api/public-tests/${entry.id}/svg` }}
-                    filename={`yuanyuapi-pelican-${entry.id}`}
-                    onError={() => setPreviewFailed(true)}
-                  />
-                  <div className='flex items-start justify-between gap-2'>
-                    <div className='min-w-0'>
-                      <p
-                        className='truncate text-sm font-medium'
-                        title={entry.model}
-                      >
-                        {entry.model}
-                      </p>
-                      <p className='text-muted-foreground text-xs'>
-                        {t('Generation time: {{seconds}} seconds', {
-                          seconds: formatNumber(entry.duration_ms / 1000),
-                        })}
-                      </p>
-                    </div>
-                    {entry.can_withdraw && (
-                      <Button
-                        size='sm'
-                        variant='ghost'
-                        onClick={() => setWithdraw(entry)}
-                      >
-                        {t('Delete test result')}
-                      </Button>
+            <TabsContent value='results' className='space-y-4'>
+              {gallery.isLoading && <LoadingState />}
+              {gallery.isError && (
+                <Button
+                  variant='outline'
+                  onClick={() => void gallery.refetch()}
+                >
+                  {t('Retry')}
+                </Button>
+              )}
+              {!gallery.isLoading &&
+                !gallery.isError &&
+                entries.length === 0 && (
+                  <EmptyState
+                    icon={Bike}
+                    title={t('No public tests yet')}
+                    description={t(
+                      'Shared results will appear here after a successful test.'
                     )}
-                  </div>
-                </article>
-              ))}
-            </div>
-            {previewFailed && (
-              <p role='alert' className='text-destructive text-sm'>
-                {t('Media preview failed. Please try again.')}
-              </p>
-            )}
-            {gallery.hasNextPage && (
-              <Button
-                variant='outline'
-                disabled={gallery.isFetchingNextPage}
-                onClick={() => void gallery.fetchNextPage()}
-              >
-                {t('Load more')}
-              </Button>
-            )}
-          </section>
+                  />
+                )}
+              <div className='grid items-start gap-4 sm:grid-cols-2'>
+                {entries.map((entry) => (
+                  <article key={entry.id} className='min-w-0 space-y-2'>
+                    <GeneratedImageCard
+                      image={{ src: `/api/public-tests/${entry.id}/svg` }}
+                      filename={`yuanyuapi-pelican-${entry.id}`}
+                      onError={() => setPreviewFailed(true)}
+                    />
+                    <div className='flex items-start justify-between gap-2'>
+                      <div className='min-w-0'>
+                        <p
+                          className='truncate text-sm font-medium'
+                          title={entry.model}
+                        >
+                          {entry.model}
+                        </p>
+                        <p className='text-muted-foreground text-xs'>
+                          {t('Generation time: {{seconds}} seconds', {
+                            seconds: formatNumber(entry.duration_ms / 1000),
+                          })}
+                        </p>
+                      </div>
+                      {entry.can_withdraw && (
+                        <Button
+                          size='sm'
+                          variant='ghost'
+                          onClick={() => setWithdraw(entry)}
+                        >
+                          {t('Delete test result')}
+                        </Button>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+              {previewFailed && (
+                <p role='alert' className='text-destructive text-sm'>
+                  {t('Media preview failed. Please try again.')}
+                </p>
+              )}
+              {gallery.hasNextPage && (
+                <Button
+                  variant='outline'
+                  disabled={gallery.isFetchingNextPage}
+                  onClick={() => void gallery.fetchNextPage()}
+                >
+                  {t('Load more')}
+                </Button>
+              )}
+            </TabsContent>
+          </Tabs>
         </div>
       </Dialog>
       <ConfirmDialog

@@ -6,6 +6,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -105,6 +106,43 @@ func TestPricingAdvancedCustomUsesConfiguredEndpointTypes(t *testing.T) {
 	assert.Equal(t, []constant.EndpointType{
 		constant.EndpointTypeOpenAI,
 	}, byModel["gpt-4o"])
+}
+
+func TestPricingIncludesVideoEndpointForBoundTaskPlugin(t *testing.T) {
+	resetPricingEndpointTestTables(t)
+	const key = "pricing-video-test"
+	_, err := jsplugin.DefaultRegistry.Register(`
+export const meta = {
+  apiVersion: 1, key: "pricing-video-test", name: "Pricing Video Test",
+  version: "1.0.0", author: {name: "Test"}, fetchMode: "per_task",
+  models: ["pricing-video-model", "pricing-unbound-video-model"],
+  protocols: ["openai_video"]
+};
+export const protocols = {openai_video: {
+  decodeRequest(ctx) { return ctx; },
+  render(ctx, task) { return task; }
+}};
+export function buildSubmitRequest() { return {}; }
+export function parseSubmitResponse() { return {}; }
+export function buildQueryRequest() { return {}; }
+export function parseTaskResult() { return {}; }
+export function listArtifacts() { return []; }
+export function buildContentRequest() { return {}; }
+`, jsplugin.Options{})
+	require.NoError(t, err)
+	t.Cleanup(func() { jsplugin.DefaultRegistry.Unregister(key) })
+
+	channel := Channel{Id: 182, Type: constant.ChannelTypeTaskPlugin, Status: common.ChannelStatusEnabled}
+	channel.SetSetting(dto.ChannelSettings{TaskPluginKey: key})
+	require.NoError(t, DB.Create(&channel).Error)
+	insertPricingEndpointAbility(t, channel.Id, "pricing-video-model")
+	insertPricingEndpointChannel(t, 183, constant.ChannelTypeTaskPlugin, dto.ChannelOtherSettings{})
+	insertPricingEndpointAbility(t, 183, "pricing-unbound-video-model")
+
+	byModel := pricingEndpointTypesByModel(t)
+	assert.Contains(t, byModel["pricing-video-model"], constant.EndpointTypeOpenAIVideo)
+	require.Contains(t, byModel, "pricing-unbound-video-model")
+	assert.NotContains(t, byModel["pricing-unbound-video-model"], constant.EndpointTypeOpenAIVideo)
 }
 
 func TestPricingModelMetadataEndpointsMergeWithAdvancedCustomInference(t *testing.T) {

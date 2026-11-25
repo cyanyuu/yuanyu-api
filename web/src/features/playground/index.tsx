@@ -31,7 +31,7 @@ import {
   usePlaygroundState,
 } from './hooks'
 import type { PlaygroundMode } from './lib/media'
-import { getModeModel, getModelsForMode } from './lib/model-selection'
+import { getModeModel } from './lib/model-selection'
 
 export function Playground() {
   const { t } = useTranslation()
@@ -41,24 +41,29 @@ export function Playground() {
     parameterEnabled,
     messages,
     isLoadingMessages,
-    models,
-    groups,
     updateMessages,
-    setModels,
-    setGroups,
     updateConfig,
     updateParameterEnabled,
     clearMessages,
   } = usePlaygroundState()
 
-  const chatModels = getModelsForMode(models, 'chat')
-  const chatModel = getModeModel(models, config, 'chat')
-  const chatConfig = { ...config, model: chatModel }
-  const selectModel = (selectedMode: PlaygroundMode, value: string) => {
+  const { isLoadingModels, optionsForMode } = usePlaygroundOptions(config.group)
+  const chat = optionsForMode('chat')
+  const chatModel = getModeModel(
+    chat.models,
+    { ...config, group: chat.group },
+    'chat'
+  )
+  const chatConfig = { ...config, group: chat.group, model: chatModel }
+  const selectModel = (
+    selectedMode: PlaygroundMode,
+    group: string,
+    value: string
+  ) => {
     updateConfig('modeModels', {
       ...config.modeModels,
-      [config.group]: {
-        ...config.modeModels?.[config.group],
+      [group]: {
+        ...config.modeModels?.[group],
         [selectedMode]: value,
       },
     })
@@ -89,14 +94,6 @@ export function Playground() {
     clearMessages()
   }
 
-  const { isLoadingModels } = usePlaygroundOptions({
-    currentGroup: config.group,
-    currentModel: config.model,
-    setGroups,
-    setModels,
-    updateConfig,
-  })
-
   return (
     <div className='relative flex size-full min-h-0 flex-col overflow-hidden'>
       <div className='flex shrink-0 flex-col items-start justify-between gap-2 border-b px-4 py-2 sm:flex-row sm:items-center'>
@@ -113,26 +110,35 @@ export function Playground() {
           </TabsList>
         </Tabs>
       </div>
-      {(['image', 'video'] as const).map((mediaMode) => (
-        <div
-          key={mediaMode}
-          hidden={mode !== mediaMode}
-          className={
-            mode === mediaMode ? 'flex min-h-0 flex-1 flex-col' : 'hidden'
-          }
-        >
-          <PlaygroundMedia
-            mode={mediaMode}
-            model={getModeModel(models, config, mediaMode)}
-            group={config.group}
-            models={getModelsForMode(models, mediaMode)}
-            groups={groups}
-            loading={isLoadingModels}
-            onModelChange={(value) => selectModel(mediaMode, value)}
-            onGroupChange={(value) => updateConfig('group', value)}
-          />
-        </div>
-      ))}
+      {(['image', 'video'] as const).map((mediaMode) => {
+        const media = optionsForMode(mediaMode)
+        return (
+          <div
+            key={mediaMode}
+            hidden={mode !== mediaMode}
+            className={
+              mode === mediaMode ? 'flex min-h-0 flex-1 flex-col' : 'hidden'
+            }
+          >
+            <PlaygroundMedia
+              mode={mediaMode}
+              model={getModeModel(
+                media.models,
+                { ...config, group: media.group },
+                mediaMode
+              )}
+              group={media.group}
+              models={media.models}
+              groups={media.groups}
+              loading={isLoadingModels}
+              onModelChange={(value) =>
+                selectModel(mediaMode, media.group, value)
+              }
+              onGroupChange={(value) => updateConfig('group', value)}
+            />
+          </div>
+        )
+      })}
       <div
         hidden={mode !== 'chat'}
         className={mode === 'chat' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}
@@ -159,16 +165,16 @@ export function Playground() {
           <PlaygroundInput
             config={chatConfig}
             disabled={isGenerating}
-            groups={groups}
-            groupValue={config.group}
+            groups={chat.groups}
+            groupValue={chat.group}
             isGenerating={isGenerating}
             isModelLoading={isLoadingModels}
             modelValue={chatModel}
-            models={chatModels}
+            models={chat.models}
             onGroupChange={(value) => updateConfig('group', value)}
             onConfigChange={updateConfig}
             onClearMessages={handleClearMessages}
-            onModelChange={(value) => selectModel('chat', value)}
+            onModelChange={(value) => selectModel('chat', chat.group, value)}
             onParameterEnabledChange={updateParameterEnabled}
             onStop={stopGeneration}
             onSubmit={handleSendMessage}

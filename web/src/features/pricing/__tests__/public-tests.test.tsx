@@ -29,7 +29,7 @@ const models: PricingModel[] = [
   {
     id: 1,
     model_name: 'chat-model',
-    enable_groups: ['default'],
+    enable_groups: ['default', 'GPT'],
     supported_endpoint_types: ['openai'],
     quota_type: 0,
     model_ratio: 1,
@@ -38,7 +38,7 @@ const models: PricingModel[] = [
   {
     id: 2,
     model_name: 'image-model',
-    enable_groups: ['default'],
+    enable_groups: ['default', 'GPT'],
     supported_endpoint_types: ['image-generation'],
     quota_type: 1,
     model_ratio: 1,
@@ -122,7 +122,7 @@ it('requires consent, uses a text model and publishes the returned SVG result', 
       request_id: expect.any(String),
       publish_result: true,
       model: 'chat-model',
-      group: 'default',
+      group: 'GPT',
     },
     expect.objectContaining({ skipErrorHandler: true })
   )
@@ -341,7 +341,7 @@ it('keeps polling and notifies the owner after the test dialog closes', async ()
     duration_ms: 0,
     background_task: true,
   }
-  let tasks = [queued]
+  let tasks: (typeof queued)[] = []
   vi.spyOn(api, 'get').mockImplementation(async (url) => ({
     data: {
       success: true,
@@ -351,8 +351,9 @@ it('keeps polling and notifies the owner after the test dialog closes', async ()
           : { items: [], next_before: 0 },
     },
   }))
-  vi.spyOn(api, 'post').mockResolvedValue({
-    data: { success: true, data: queued },
+  vi.spyOn(api, 'post').mockImplementation(async () => {
+    tasks = [queued]
+    return { data: { success: true, data: queued } }
   })
   const success = vi.spyOn(toast, 'success')
   const error = vi.spyOn(toast, 'error')
@@ -374,6 +375,13 @@ it('keeps polling and notifies the owner after the test dialog closes', async ()
   expect(
     screen.queryByRole('button', { name: 'New test' })
   ).not.toBeInTheDocument()
+  expect(
+    screen.getByRole('tab', { name: 'Public test results' })
+  ).toHaveAttribute('aria-selected', 'true')
+  expect(screen.queryByRole('tabpanel', { name: 'My test tasks' })).toBeNull()
+  await user.click(screen.getByRole('tab', { name: 'My test tasks' }))
+  const taskPanel = screen.getByRole('tabpanel', { name: 'My test tasks' })
+  expect(await within(taskPanel).findByText('chat-model')).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Close' }))
   tasks = [{ ...queued, status: 'completed' }]
   await act(async () => {
