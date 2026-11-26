@@ -309,6 +309,7 @@ export interface LogOtherData {
   billing_unit?: 'token' | 'request'
   fixed_price?: number
   image_count?: number
+  seconds?: number
   expr_b64?: string
   matched_tier?: string
   request_rules?: RequestRuleTrace[]

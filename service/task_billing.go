@@ -74,7 +74,11 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, task *model
 		}
 		setTaskImageCount(other, snap.UsageFacts["image_count"])
 	} else {
-		setTaskImageCount(other, info.PriceData.OtherRatios()["image_count"])
+		otherRatios := info.PriceData.OtherRatios()
+		if seconds := otherRatios["seconds"]; seconds > 0 {
+			other.SetPublic("seconds", seconds)
+		}
+		setTaskImageCount(other, otherRatios["image_count"])
 	}
 	appendTaskLogInfo(task, other)
 	attachQuotaSaturation(c, info, other)

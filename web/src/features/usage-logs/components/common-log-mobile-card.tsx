@@ -29,10 +29,15 @@ import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import dayjs from '@/lib/dayjs'
-import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
+import {
+  formatLogQuota,
+  formatNumber,
+  formatTimestampToDate,
+} from '@/lib/format'
 
 import type { UsageLog } from '../data/schema'
 import { formatModelName, logTokenName, parseLogOther } from '../lib/format'
+import { getTaskUsageSummary } from '../lib/task-usage-summary'
 import {
   getLogTypeConfig,
   isDisplayableLogType,
@@ -84,7 +89,7 @@ export function CommonLogMobileCard<TData>(props: {
     },
     cost: {
       label: t('Cost'),
-      value: formatLogQuota(log.quota),
+      value: formatLogQuota(log.type === 6 ? -Math.abs(log.quota) : log.quota),
       visible: displayable && props.cells.has('quota'),
     },
     time: {
@@ -133,13 +138,15 @@ export function CommonLogMobileCard<TData>(props: {
       (other?.cache_creation_tokens_1h || 0) ||
     other?.cache_creation_tokens ||
     0
+  const taskUsage = getTaskUsageSummary(other, formatNumber, t)
   const showTokens =
     displayable &&
     props.cells.has('prompt_tokens') &&
     (log.prompt_tokens > 0 ||
       log.completion_tokens > 0 ||
       cacheRead > 0 ||
-      cacheWrite > 0)
+      cacheWrite > 0 ||
+      taskUsage != null)
 
   return (
     <div className='min-w-0 space-y-2.5 text-sm leading-5'>
@@ -290,18 +297,25 @@ export function CommonLogMobileCard<TData>(props: {
       )}
       {showTokens && (
         <div className='text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs [overflow-wrap:anywhere]'>
-          <span>
-            {t('Input')}{' '}
-            <span className='text-foreground tabular-nums'>
-              {log.prompt_tokens.toLocaleString()}
+          {taskUsage && (
+            <span className='text-foreground font-medium'>{taskUsage}</span>
+          )}
+          {log.prompt_tokens > 0 && (
+            <span>
+              {t('Input')}{' '}
+              <span className='text-foreground tabular-nums'>
+                {log.prompt_tokens.toLocaleString()}
+              </span>
             </span>
-          </span>
-          <span>
-            {t('Output')}{' '}
-            <span className='text-foreground tabular-nums'>
-              {log.completion_tokens.toLocaleString()}
+          )}
+          {log.completion_tokens > 0 && (
+            <span>
+              {t('Output')}{' '}
+              <span className='text-foreground tabular-nums'>
+                {log.completion_tokens.toLocaleString()}
+              </span>
             </span>
-          </span>
+          )}
           {cacheRead > 0 && (
             <span>
               {t('Cache')} ↓ {cacheRead.toLocaleString()}

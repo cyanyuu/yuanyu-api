@@ -40,6 +40,7 @@ import type { LogOtherData } from '../types'
 interface LogCostDisplayProps {
   quota: number
   other: LogOtherData | null
+  isRefund?: boolean
   showBillingSource?: boolean
 }
 
@@ -85,6 +86,7 @@ export function LogCostDisplay(props: LogCostDisplayProps) {
   const quota = isSubscription
     ? (props.other?.subscription_consumed ?? props.quota)
     : props.quota
+  const displayQuota = props.isRefund ? -Math.abs(quota) : quota
   let source: string | undefined
 
   // A log billed to a subscription always names its funding source: that
@@ -132,7 +134,7 @@ export function LogCostDisplay(props: LogCostDisplayProps) {
               <TooltipContent>{source}</TooltipContent>
             </Tooltip>
           ) : null}
-          <span className='whitespace-nowrap'>{formatLogQuota(quota)}</span>
+          <span className='whitespace-nowrap'>{formatLogQuota(displayQuota)}</span>
         </StatusBadge>
         {showToolSurcharge ? <ToolSurchargeMarker /> : null}
       </div>

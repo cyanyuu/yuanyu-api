@@ -49,7 +49,11 @@ import { taskUsageUnitLabel } from '@/features/pricing/lib/task-price-display'
 import type { BillingUsageSchema } from '@/features/pricing/types'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
-import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
+import {
+  formatLogQuota,
+  formatNumber,
+  formatTimestampToDate,
+} from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
@@ -66,6 +70,7 @@ import {
   renderAuditContent,
   renderLogContent,
 } from '../../lib/format'
+import { getTaskUsageSummary } from '../../lib/task-usage-summary'
 import {
   isDisplayableLogType,
   isTimingLogType,
@@ -740,7 +745,8 @@ export function useCommonLogsColumns(
 
           const promptTokens = log.prompt_tokens || 0
           const completionTokens = log.completion_tokens || 0
-          if (promptTokens === 0 && completionTokens === 0) {
+          const taskUsage = getTaskUsageSummary(other, formatNumber, t)
+          if (promptTokens === 0 && completionTokens === 0 && !taskUsage) {
             return <span className='text-muted-foreground text-xs'>-</span>
           }
 
@@ -754,10 +760,17 @@ export function useCommonLogsColumns(
 
           return (
             <div className='flex flex-col gap-0.5'>
-              <span className='font-mono text-xs font-medium tabular-nums'>
-                {promptTokens.toLocaleString()} /{' '}
-                {completionTokens.toLocaleString()}
-              </span>
+              {(promptTokens > 0 || completionTokens > 0) && (
+                <span className='font-mono text-xs font-medium tabular-nums'>
+                  {promptTokens.toLocaleString()} /{' '}
+                  {completionTokens.toLocaleString()}
+                </span>
+              )}
+              {taskUsage && (
+                <span className='text-muted-foreground/70 text-[11px]'>
+                  {taskUsage}
+                </span>
+              )}
               {(cacheReadTokens > 0 || cacheWriteTokens > 0) && (
                 <div className='flex items-center gap-1 text-[11px]'>
                   {cacheReadTokens > 0 && (
@@ -789,6 +802,7 @@ export function useCommonLogsColumns(
             <LogCostDisplay
               quota={quota}
               other={other}
+              isRefund={log.type === 6}
               showBillingSource={showBillingSource}
             />
           )

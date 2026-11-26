@@ -384,12 +384,17 @@ func TestLogTaskConsumptionWithoutSnapshotKeepsRatioMode(t *testing.T) {
 	assert.NotContains(t, other, "matched_tier")
 	assert.NotContains(t, other, "usage_facts")
 	assert.Equal(t, "Action GENERATE, Billing parameters: size: 2.00", log.Content)
+	assert.NotContains(t, other, "seconds")
 	// The web console renders content_parts in the viewer's language; content
 	// keeps the English text.
 	assert.Equal(t, []any{
 		map[string]any{"key": "Action {{action}}", "params": map[string]any{"action": "GENERATE"}},
 		map[string]any{"key": "Billing parameters: {{params}}", "params": map[string]any{"params": "size: 2.00"}},
 	}, other["content_parts"])
+	info.PriceData.AddOtherRatio("seconds", 5)
+	log = callLogTaskConsumption(t, info, task)
+	require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
+	assert.Equal(t, float64(5), other["seconds"])
 }
 
 // Task logs distinguish jobs the client polls from requests whose HTTP call

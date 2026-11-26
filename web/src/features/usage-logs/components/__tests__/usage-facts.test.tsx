@@ -22,6 +22,8 @@ import i18next from 'i18next'
 import { afterEach, beforeAll, describe, expect, test } from 'vitest'
 
 import type { UsageLog } from '../../data/schema'
+import { parseLogOther } from '../../lib/format'
+import { getTaskUsageSummary } from '../../lib/task-usage-summary'
 import type { LogOtherData } from '../../types'
 import { DetailsDialog } from '../dialogs/details-dialog'
 
@@ -36,6 +38,8 @@ const i18nKeys = {
   'Group Ratio': 'Group Ratio',
   'Total Cost': 'Total Cost',
   'Usage parameters': 'Usage parameters',
+  Usage: 'Usage',
+  second: 'second',
 }
 
 function makeLog(other: LogOtherData): UsageLog {
@@ -342,5 +346,32 @@ describe('usage facts billing details', () => {
     expect(screen.queryByText('resolution')).toBeNull()
     expect(screen.queryByText('seconds')).toBeNull()
     expect(screen.getByText('Total Cost')).toBeInTheDocument()
+  })
+
+  test('summarizes the recorded billable video duration and image count', () => {
+    const other = parseLogOther(
+      JSON.stringify({
+        is_task: true,
+        billing_mode: 'tiered_expr',
+        usage_facts: { seconds: 5, image_count: 2, resolution: '720p' },
+      })
+    )
+
+    expect(getTaskUsageSummary(other, String, (key) => i18next.t(key))).toBe(
+      'Usage: 5 second · Image count: 2'
+    )
+  })
+
+  test('does not show token usage as task usage or expose task facts for chat logs', () => {
+    const other = parseLogOther(
+      JSON.stringify({
+        is_task: false,
+        usage_facts: { seconds: 5 },
+      })
+    )
+
+    expect(
+      getTaskUsageSummary(other, String, (key) => i18next.t(key))
+    ).toBeNull()
   })
 })

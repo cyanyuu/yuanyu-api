@@ -94,6 +94,12 @@ describe('log cost display', () => {
     expect(screen.queryByText('Subscription')).not.toBeInTheDocument()
   })
 
+  test('shows refund cost as a negative amount', () => {
+    renderCost({ quota: 1827250, other: null, isRefund: true })
+
+    expect(screen.getByText('-$3.6545')).toBeVisible()
+  })
+
   test('hides the wallet icon when subscriptions are unavailable', () => {
     renderCost({
       quota: 5000,

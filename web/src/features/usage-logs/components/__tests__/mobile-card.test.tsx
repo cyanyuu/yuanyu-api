@@ -126,6 +126,33 @@ it('shows model mismatch evidence when tapping the mobile model badge', async ()
   expect(within(dialog).getByText('unexpected-model')).toBeVisible()
 })
 
+it('shows refund costs as negative amounts in the mobile badge', () => {
+  renderLogs({ logs: [{ ...log, type: 6, quota: 1827250 }] })
+
+  expect(screen.getByText('-$3.6545')).toBeVisible()
+})
+
+it('shows billed video duration in the mobile usage summary without token counts', () => {
+  renderLogs({
+    logs: [
+      {
+        ...log,
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        other: JSON.stringify({
+          is_task: true,
+          billing_mode: 'tiered_expr',
+          usage_facts: { seconds: 5, resolution: '720p' },
+        }),
+      },
+    ],
+  })
+
+  expect(screen.getByText('Usage: 5 second')).toBeVisible()
+  expect(screen.queryByText('Input')).toBeNull()
+  expect(screen.queryByText('Output')).toBeNull()
+})
+
 it('opens long channel text on tap and copies the complete value', async () => {
   const user = userEvent.setup()
   const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
