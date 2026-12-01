@@ -557,6 +557,68 @@ func TestProxyTaskMediaForwardsRangeAndFiltersResponseHeaders(t *testing.T) {
 	assert.Empty(t, recorder.Header().Get("X-Provider-Secret"))
 }
 
+func TestProxyTaskMediaStreamsBeforeUpstreamCompletes(t *testing.T) {
+	task := setupGenericTaskTest(t)
+	allowPrivateTaskMediaTest(t)
+	for _, rangeHeader := range []string{"", "bytes=0-3"} {
+		t.Run(rangeHeader, func(t *testing.T) {
+			release := make(chan struct{})
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, rangeHeader, r.Header.Get("Range"))
+				w.Header().Set("Content-Type", "video/mp4")
+				w.Header().Set("Content-Length", "4")
+				w.Header().Set("Accept-Ranges", "bytes")
+				if rangeHeader != "" {
+					w.Header().Set("Content-Range", "bytes 0-3/10")
+					w.WriteHeader(http.StatusPartialContent)
+				}
+				_, _ = io.WriteString(w, "ab")
+				w.(http.Flusher).Flush()
+				select {
+				case <-release:
+					_, _ = io.WriteString(w, "cd")
+				case <-r.Context().Done():
+				}
+			}))
+			gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				c, _ := gin.CreateTestContext(w)
+				c.Request = r
+				if err := proxyTaskMedia(c, task, &relaychannel.TaskContentRequest{URL: upstream.URL}); err != nil {
+					writeTaskMediaProxyError(c, err)
+				}
+			}))
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			t.Cleanup(func() {
+				cancel()
+				gateway.Close()
+				upstream.Close()
+			})
+			request, err := http.NewRequestWithContext(ctx, http.MethodGet, gateway.URL, nil)
+			require.NoError(t, err)
+			request.Header.Set("Range", rangeHeader)
+			response, err := gateway.Client().Do(request)
+			require.NoError(t, err, "headers must arrive while upstream is still open")
+			defer response.Body.Close()
+			assert.Equal(t, "no", response.Header.Get("X-Accel-Buffering"))
+			assert.Equal(t, "bytes", response.Header.Get("Accept-Ranges"))
+			if rangeHeader == "" {
+				assert.Equal(t, http.StatusOK, response.StatusCode)
+			} else {
+				assert.Equal(t, http.StatusPartialContent, response.StatusCode)
+				assert.Equal(t, "bytes 0-3/10", response.Header.Get("Content-Range"))
+			}
+			prefix := make([]byte, 2)
+			_, err = io.ReadFull(response.Body, prefix)
+			require.NoError(t, err, "first media bytes must arrive before upstream completes")
+			assert.Equal(t, "ab", string(prefix))
+			close(release)
+			tail, err := io.ReadAll(response.Body)
+			require.NoError(t, err)
+			assert.Equal(t, "cd", string(tail))
+		})
+	}
+}
+
 func TestProxyTaskMediaPassesThroughUnsatisfiedRange(t *testing.T) {
 	task := setupGenericTaskTest(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

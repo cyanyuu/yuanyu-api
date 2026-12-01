@@ -309,12 +309,15 @@ func proxyTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel.T
 	case http.StatusOK, http.StatusPartialContent, http.StatusNotModified, http.StatusRequestedRangeNotSatisfiable:
 		copyTaskMediaResponseHeaders(c.Writer.Header(), resp.Header)
 		setTaskMediaResponseSecurityHeaders(c.Writer.Header())
+		// Keep reverse proxies from buffering media before the player sees it.
+		c.Header("X-Accel-Buffering", "no")
 		c.Status(resp.StatusCode)
 		c.Writer.WriteHeaderNow()
 		if c.Request.Method == http.MethodHead || resp.StatusCode == http.StatusNotModified {
 			return nil
 		}
-		if _, err := io.Copy(c.Writer, resp.Body); err != nil {
+		c.Writer.Flush()
+		if _, err := io.Copy(taskMediaStreamWriter{c.Writer}, resp.Body); err != nil {
 			logger.LogError(c.Request.Context(), common.LogText("Failed to stream task media: %v", err))
 		}
 		return nil
@@ -348,6 +351,20 @@ func proxyTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel.T
 type taskMediaHTTPResult struct {
 	response *http.Response
 	err      error
+}
+
+// taskMediaStreamWriter delivers each upstream chunk without waiting for the
+// HTTP server's response buffer to fill, including small initial MP4 metadata.
+type taskMediaStreamWriter struct {
+	gin.ResponseWriter
+}
+
+func (w taskMediaStreamWriter) Write(data []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(data)
+	if n > 0 {
+		w.ResponseWriter.Flush()
+	}
+	return n, err
 }
 
 // writeTaskMediaContentPath answers with an artifact the upstream delivers
