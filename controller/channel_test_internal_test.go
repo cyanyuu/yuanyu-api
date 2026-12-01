@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync/atomic"
 	"testing"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
@@ -21,7 +23,91 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
+
+func TestVideoPluginDiscoveryAndAutomaticChannelTest(t *testing.T) {
+	kind := os.Getenv("TEST_VIDEO_DB_DIALECT")
+	if kind == "" {
+		kind = "sqlite"
+	}
+	dsn := os.Getenv("TEST_MYSQL_DSN")
+	if kind == "postgres" {
+		dsn = os.Getenv("TEST_POSTGRES_DSN")
+	}
+	var db *gorm.DB
+	if kind == "sqlite" {
+		db = setupModelListControllerTestDB(t)
+	} else {
+		db = modelManagementDB(t, kind, dsn)
+	}
+	require.NoError(t, db.AutoMigrate(&model.TaskPlugin{}))
+	const pluginKey = "video-discovery-test"
+	_, err := jsplugin.DefaultRegistry.Register(`
+export const meta = {apiVersion: 1, key: "video-discovery-test", name: "Video test", version: "1.0.0", author: {name: "Test"}, models: ["opaque-video"], protocols: ["openai_video"], fetchMode: "per_task"};
+export const protocols = {openai_video: {decodeRequest(ctx) {return ctx;}, render(ctx, task) {return task;}}};
+export function buildSubmitRequest() {return {};}
+export function parseSubmitResponse() {return {};}
+export function buildQueryRequest() {return {};}
+export function parseTaskResult() {return {};}
+export function listArtifacts() {return [];}
+export function buildContentRequest() {return {};}
+`, jsplugin.Options{})
+	require.NoError(t, err)
+	t.Cleanup(func() { jsplugin.DefaultRegistry.Unregister(pluginKey); model.InvalidatePricingCache() })
+	require.NoError(t, db.Create(&model.User{Id: 1289, Username: "video-discovery-user", Group: "default", Status: common.UserStatusEnabled}).Error)
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		assert.Equal(t, http.MethodGet, r.Method)
+		assert.Equal(t, "/v1/models", r.URL.Path)
+		_, _ = w.Write([]byte(`{"data":[{"id":"opaque-video"}]}`))
+	}))
+	t.Cleanup(server.Close)
+	channel := model.Channel{Type: constant.ChannelTypeTaskPlugin, Key: "test", BaseURL: &server.URL, Models: "video-alias", Group: "default", Status: common.ChannelStatusEnabled, ModelMapping: common.GetPointer(`{"video-alias":"opaque-video"}`)}
+	channel.SetSetting(dto.ChannelSettings{TaskPluginKey: pluginKey})
+	require.NoError(t, channel.Insert())
+	model.InitChannelCache()
+	model.InvalidatePricingCache()
+
+	t.Run("new video models are discovered without first opening pricing", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodGet, "/api/user/models?group=default", nil)
+		ctx.Set("id", 1289)
+		GetUserModels(ctx)
+		var response userModelsResponse
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+		assert.Contains(t, response.Data, "video-alias")
+		assert.Contains(t, response.SupportedEndpointTypes["video-alias"], constant.EndpointTypeOpenAIVideo)
+	})
+	t.Run("automatic channel test selects video without generating", func(t *testing.T) {
+		result := testChannel(t.Context(), &channel, 1289, "video-alias", "", false)
+		require.NoError(t, result.localErr)
+		assert.EqualValues(t, 1, requests.Load())
+	})
+	t.Run("plugin options expose the video protocol", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodGet, "/api/task_plugin_options", nil)
+		GetTaskPluginOptions(ctx)
+		var response struct {
+			Data []struct {
+				Key       string                   `json:"key"`
+				Protocols []jsplugin.ProtocolClaim `json:"protocols"`
+			} `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+		for _, option := range response.Data {
+			if option.Key == pluginKey {
+				require.Len(t, option.Protocols, 1)
+				assert.Equal(t, "openai_video", option.Protocols[0].Name)
+				return
+			}
+		}
+		t.Fatal("video plugin option missing")
+	})
+}
 
 func TestVideoChannelTestOnlyReadsUpstreamModels(t *testing.T) {
 	for _, tc := range []struct {

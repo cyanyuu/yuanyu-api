@@ -44,13 +44,43 @@ type testResult struct {
 	newAPIError *types.NewAPIError
 }
 
-func normalizeChannelTestEndpoint(channel *model.Channel, endpointType string) string {
+func normalizeChannelTestEndpoint(channel *model.Channel, endpointType, testModel string) string {
 	normalized := strings.TrimSpace(endpointType)
 	if normalized != "" {
 		return normalized
 	}
 	if channel != nil && channel.Type == constant.ChannelTypeCodex {
 		return string(constant.EndpointTypeOpenAIResponse)
+	}
+	if channel == nil {
+		return normalized
+	}
+	if slices.Contains(common.GetEndpointTypesByChannelType(channel.Type, testModel), constant.EndpointTypeOpenAIVideo) {
+		return string(constant.EndpointTypeOpenAIVideo)
+	}
+	lookupModel := testModel
+	var mapping map[string]string
+	if raw := channel.GetModelMapping(); raw != "" {
+		if err := common.UnmarshalJsonStr(raw, &mapping); err == nil && mapping[testModel] != "" {
+			lookupModel = mapping[testModel]
+		}
+	}
+	generation := jsplugin.DefaultRegistry.Generation()
+	for _, name := range []string{lookupModel, testModel} {
+		if canonical, ok := generation.CanonicalModel(name); ok {
+			name = canonical
+		}
+		for _, binding := range generation.LookupEndpointCandidates(http.MethodPost, "/v1/videos", name) {
+			meta := binding.Plugin.Meta
+			if channel.Type == constant.ChannelTypeTaskPlugin || channel.Type == constant.ChannelTypeNewAPI {
+				if !channel.GetSetting().BindsTaskPlugin(meta.Key) {
+					continue
+				}
+			} else if !slices.Contains(meta.ChannelTypes, channel.Type) {
+				continue
+			}
+			return string(constant.EndpointTypeOpenAIVideo)
+		}
 	}
 	return normalized
 }
@@ -65,6 +95,7 @@ var providerTestEndpoints = []constant.EndpointType{
 	constant.EndpointTypeEmbeddings,
 	constant.EndpointTypeJinaRerank,
 	constant.EndpointTypeImageGeneration,
+	constant.EndpointTypeOpenAIVideo,
 }
 
 // providerTestEndpoint returns the endpoint a task plugin channel test uses
@@ -119,12 +150,6 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	// Advanced Custom channel.
 	plugin, bound := service.PluginOfChannel(channel)
 	providerChannel := bound && plugin.Meta.HasProviderPart()
-	if lo.Contains(unsupportedTestChannelTypes, channel.Type) && !providerChannel && strings.TrimSpace(endpointType) != string(constant.EndpointTypeOpenAIVideo) {
-		channelTypeName := constant.GetChannelTypeName(channel.Type)
-		return testResult{
-			localErr: fmt.Errorf("%s channel test is not supported", channelTypeName),
-		}
-	}
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 
@@ -143,7 +168,10 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		}
 	}
 
-	endpointType = normalizeChannelTestEndpoint(channel, endpointType)
+	endpointType = normalizeChannelTestEndpoint(channel, endpointType, testModel)
+	if lo.Contains(unsupportedTestChannelTypes, channel.Type) && !providerChannel && endpointType != string(constant.EndpointTypeOpenAIVideo) {
+		return testResult{localErr: fmt.Errorf("%s channel test is not supported", constant.GetChannelTypeName(channel.Type))}
+	}
 
 	requestPath := "/v1/chat/completions"
 

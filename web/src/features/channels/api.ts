@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import type {
   RequestPluginConfigSchema,
   RequestPluginSample,
+  TaskPluginProtocolClaim,
 } from '@/features/task-plugins/types'
 import { getGroups as getUserGroups } from '@/features/users/api'
 import { api, type ApiRequestConfig } from '@/lib/api'
@@ -133,6 +134,8 @@ export type TaskPluginOption = {
   balance?: boolean
   /** The client paths of the plugin's relay routes. */
   relayPaths?: string[] | null
+  /** Host task protocols claimed by the plugin, independent of relay routes. */
+  protocols?: TaskPluginProtocolClaim[] | null
   /** A channel of the plugin can serve the Responses WebSocket. */
   responsesWebsocket?: boolean
 }

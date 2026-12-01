@@ -389,18 +389,25 @@ function ChannelTestDialogContent({
       : undefined
   )
   const relayPaths = plugin?.relayPaths
+  const supportsVideoTest = plugin?.protocols?.some(
+    (claim) =>
+      (typeof claim === 'string' ? claim : claim.name) === 'openai_video'
+  )
   const endpointSelectItems = useMemo(
     () =>
       endpointTypeOptions
         .filter(
           (option) =>
-            !relayPaths || !option.path || relayPaths.includes(option.path)
+            !relayPaths ||
+            !option.path ||
+            relayPaths.includes(option.path) ||
+            (option.value === 'openai-video' && supportsVideoTest)
         )
         .map((option) => ({
           value: option.value,
           label: t(option.label),
         })),
-    [relayPaths, t]
+    [relayPaths, supportsVideoTest, t]
   )
 
   const dismissBatchProgressToast = useCallback(() => {

@@ -131,3 +131,36 @@ test('a built-in channel offers every endpoint', async () => {
   expect(options).toContain('Video Generation (/v1/videos)')
   expect(api.get).not.toHaveBeenCalledWith('/api/task_plugin_options')
 })
+
+test('a task-only video plugin offers the video test endpoint', async () => {
+  vi.mocked(api.get).mockResolvedValue({
+    data: {
+      success: true,
+      data: [
+        {
+          key: 'task-video',
+          name: 'Task video',
+          models: ['wan3.0-video'],
+          task: true,
+          provider: false,
+          relayPaths: [],
+          protocols: [{ name: 'openai_video' }],
+        },
+      ],
+    },
+  })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ChannelsProvider>
+        <OpenDialog channel={channel(61, '{"task_plugin_key":"task-video"}')} />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+  await vi.waitFor(() =>
+    expect(api.get).toHaveBeenCalledWith('/api/task_plugin_options')
+  )
+  expect(await endpointOptions()).toEqual([
+    'Auto detect (default)',
+    'Video Generation (/v1/videos)',
+  ])
+})

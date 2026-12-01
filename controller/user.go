@@ -643,6 +643,9 @@ func GetUserModels(c *gin.Context) {
 		}
 	}
 	models := service.GetGroupsEnabledModels(groupsToQuery)
+	// Channel changes invalidate this cache; rebuild before publishing endpoints
+	// so the playground can discover new media models on its first request.
+	model.GetPricing()
 	endpoints := make(map[string][]constant.EndpointType, len(models))
 	for _, name := range models {
 		endpoints[name] = model.GetModelSupportEndpointTypes(name)
